@@ -1,0 +1,11 @@
+{
+  "name": "Armored Core 2 (SLUS-20014)",
+  "title": "Armored Core 2",
+  "version": "0.0.1-dev",
+  "iso": "../../Armored Core 2 (USA).iso",
+  "executable": "SLUS_200.14",
+  "layout": {
+    "scratch": "0x01D90000",
+    "stack_top": "0x01F00000"
+  }
+}
