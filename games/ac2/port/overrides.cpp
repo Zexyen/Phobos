@@ -21,6 +21,7 @@
 #include "ps2host/host.h"
 #include "ps2host/iop_vm.h"
 #include "ps2host/run.h"
+#include "ps2host/texture_pack.h"
 
 void RegisterGameOverrides() {
     // The game's sound stack is four IOP modules: Sony's CSL MIDI sequencer
@@ -43,6 +44,10 @@ void RegisterGameOverrides() {
     // instruction can read it; checked byte-identical across all 47 mission frames
     // (--vu-exact keeps exact flags).
     ps2host::SetVuFastDefault(true);
+
+    // Built-in HD texture pack mod: neural/edge-aware GPU upscaler (4x/2x) with
+    // mipmaps and anisotropic filtering; Tab toggles in-game, custom packs override.
+    ps2host::texture_pack::SetUpscaleAvailable(true);
 
     ac2::RegisterControlOverrides();
     ac2::RegisterCutsceneSkipOverrides();
