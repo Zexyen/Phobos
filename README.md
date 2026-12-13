@@ -75,6 +75,23 @@ python engine/tools/port.py       --game games/ac2          # build and run
 are `--memcard <dir>` for a memory card folder and `--virtual-time` for runs
 that come out the same on every machine.
 
+### Affogato Launcher
+
+The launcher does the same steps from one window: it checks your disc, runs
+the pipeline (it stops and resumes at any step), edits the port's settings and
+starts the game.
+
+```sh
+python launcher/affogato.py
+```
+
+It uses only Python's standard library and opens as a Chromium, Chrome, Brave
+or Edge app window. If none is installed it opens in your default browser, and
+`--no-window` just prints the address. The server listens on 127.0.0.1 only.
+SYSTEM edits the same `pc_settings.ini` that the in-game F9 panel and the game
+read, which sits beside the built executable. Every setting the engine and the
+port actually use for AC2 is in [`launcher/settings.json`](launcher/settings.json).
+
 > **Engine changes.** Getting AC2 to boot took fixes in the engine (DMA,
 > CD-ROM, file I/O, pad, GS field timing, IOP timers and a Linux build path in
 > `port.py`) that aren't upstream yet. Until they are, the `engine` submodule
@@ -90,16 +107,16 @@ aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
 - App icon: [`docs/brand/icon/`](docs/brand/icon/) (SVG, PNG from 16 to
   1024 px, `.ico`, and the frame-only mark). `assets/icon.png` and
   `assets/icon.ico` are copies for the launcher and shortcuts.
-- Launcher mockup for the Affogato Launcher, themed to the game's UI: open
-  [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html)
-  in a browser. **Temporary:** a design mockup, not a shipped launcher.
+- The Affogato Launcher's original design mockup, themed to the game's UI:
+  [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html).
+  The working launcher is in [`launcher/`](launcher/).
 
 | Main menu | Build |
 |---|---|
 | ![Main menu](docs/brand/launcher-mockup/screen-title.jpg) | ![Build](docs/brand/launcher-mockup/screen-build.jpg) |
 | ![Disc setup](docs/brand/launcher-mockup/screen-setup.jpg) | ![Settings](docs/brand/launcher-mockup/screen-settings.jpg) |
 
-The mockup's fonts (Orbitron, Rajdhani) are under the SIL Open Font License,
+The launcher's and the mockup's fonts (Orbitron, Rajdhani) are under the SIL Open Font License,
 see [`docs/brand/fonts/`](docs/brand/fonts/).
 
 ## Credits
