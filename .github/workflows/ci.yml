@@ -73,12 +73,22 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            python3 clang lld cmake ninja-build pkg-config glslang-tools \
+            python3 clang lld cmake ninja-build pkg-config \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
             libxss-dev libxfixes-dev libxtst-dev libxinerama-dev \
             libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
             libegl-dev libgl-dev libasound2-dev libpulse-dev libudev-dev \
             libdbus-1-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools xvfb
+
+      - name: Install glslang 16.6.0
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz -o /tmp/glslang.tar.gz
+          echo "2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  /tmp/glslang.tar.gz" | sha256sum -c -
+          sudo mkdir -p /opt/glslang
+          sudo tar -xzf /tmp/glslang.tar.gz -C /opt/glslang
+          rm -f /tmp/glslang.tar.gz
+          /opt/glslang/bin/glslang --version
 
       - name: Cache CMake FetchContent dependencies
         uses: actions/cache@v4
@@ -94,7 +104,7 @@ jobs:
             -DCMAKE_C_COMPILER=clang \
             -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release \
-            -DPS2_HOST_GLSLANG=/usr/bin/glslangValidator
+            -DPS2_HOST_GLSLANG=/opt/glslang/bin/glslang
 
       - name: Build ps2host_tests and ps2gpu_tests
         run: cmake --build build/host-tests --target ps2host_tests ps2gpu_tests -j "$(nproc)"

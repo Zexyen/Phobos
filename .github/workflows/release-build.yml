@@ -122,10 +122,10 @@ jobs:
           set -euo pipefail
           PKGS=(python3 python3-pil file desktop-file-utils)
           if [ "${{ steps.cfg.outputs.windows_zip }}" = "true" ]; then
-            PKGS+=(clang lld llvm cmake ninja-build glslang-tools)
+            PKGS+=(clang lld llvm cmake ninja-build)
           fi
           if [ "${{ steps.cfg.outputs.linux_format }}" != "none" ] && [ "${{ steps.cfg.outputs.linux_mode }}" = "native" ]; then
-            PKGS+=(clang lld cmake ninja-build pkg-config glslang-tools \
+            PKGS+=(clang lld cmake ninja-build pkg-config \
               libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
               libxss-dev libxfixes-dev libxtst-dev libxinerama-dev \
               libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
@@ -137,6 +137,14 @@ jobs:
           fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends "${PKGS[@]}"
+          if [ "${{ steps.cfg.outputs.windows_zip }}" = "true" ] || [ "${{ steps.cfg.outputs.linux_mode }}" = "native" ]; then
+            curl -fsSL https://github.com/KhronosGroup/glslang/releases/download/16.6.0/glslang-16.6.0-linux-x86_64-release.tar.gz -o /tmp/glslang.tar.gz
+            echo "2c34071f56ecf39d16233294d3739cf43f981fd39080f2fd9dccb782101191ce  /tmp/glslang.tar.gz" | sha256sum -c -
+            sudo mkdir -p /opt/glslang
+            sudo tar -xzf /tmp/glslang.tar.gz -C /opt/glslang
+            rm -f /tmp/glslang.tar.gz
+            echo "PS2_HOST_GLSLANG=/opt/glslang/bin/glslang" >> "$GITHUB_ENV"
+          fi
 
       - name: Stage and verify SLUS_200.14 from self-hosted runner
         run: |
