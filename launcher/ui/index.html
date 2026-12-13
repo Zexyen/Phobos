@@ -1,0 +1,886 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="affogato-token" content="{{TOKEN}}">
+<title>Phobos · Affogato Launcher</title>
+<link rel="icon" href="/icon.png">
+<style>
+@font-face{font-family:"Orbitron";font-weight:700;src:url(fonts/orbitron-700.woff2) format("woff2")}
+@font-face{font-family:"Orbitron";font-weight:900;src:url(fonts/orbitron-900.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:500;src:url(fonts/rajdhani-500.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:600;src:url(fonts/rajdhani-600.woff2) format("woff2")}
+@font-face{font-family:"Rajdhani";font-weight:700;src:url(fonts/rajdhani-700.woff2) format("woff2")}
+
+:root{
+  --void:#03070f; --deep:#071226; --panel:rgba(14,52,66,.55); --panel-2:rgba(9,32,44,.78);
+  --line:#2c9fc4; --line-dim:rgba(63,180,255,.28); --cyan:#3fb4ff; --ice:#5fe0ff; --text:#d6ecf5; --mute:#7fa3b5;
+  --mars:#ff6a2f; --mars-2:#c43b18; --amber:#ffd23a; --ok:#4cff8a;
+  --hud:"Orbitron",sans-serif; --ui:"Rajdhani",sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#010307;color:var(--text);font-family:var(--ui);overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;text-align:left;cursor:pointer}
+:focus{outline:none}
+:focus-visible{outline:2px solid var(--amber);outline-offset:2px}
+[data-nav]:focus-visible{outline:none} /* the .sel style follows focus and shows it */
+
+/* ---------- the window: a 1280x720 stage scaled to fit */
+.frame{width:1280px;height:720px;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);transform-origin:center}
+.win{position:absolute;inset:0;overflow:hidden;background:radial-gradient(ellipse at 70% 40%,#0b2142 0%,#050d1c 55%,var(--void) 100%);border:1px solid #10243a;box-shadow:0 30px 80px rgba(0,0,0,.6)}
+.tunnel{position:absolute;inset:0;opacity:.55}
+.scan{position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(0deg,rgba(0,0,0,.18) 0 1px,transparent 1px 3px);mix-blend-mode:multiply}
+.vign{position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,.65) 100%)}
+.screen{position:absolute;inset:0;display:none}
+.screen.on{display:block;animation:boot .35s ease-out}
+@keyframes boot{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:none}}
+
+/* header strip, like the garage title bar */
+.head{position:absolute;left:36px;right:36px;top:26px;height:40px;display:flex;align-items:center;gap:14px}
+.head .ttl{font:900 30px var(--hud);letter-spacing:.14em;color:transparent;-webkit-text-stroke:1.4px var(--ice);text-shadow:0 0 12px rgba(95,224,255,.35);margin:0}
+.head .bar{flex:1;height:22px;background:linear-gradient(90deg,rgba(44,159,196,.55),rgba(44,159,196,.15));border:1px solid var(--line);clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+.head .crumb{font:600 15px var(--ui);letter-spacing:.2em;color:var(--mute);text-transform:uppercase}
+.head .crumb b{color:var(--ice);font-weight:700}
+
+/* panels with cut corners */
+.panel{position:absolute;background:var(--panel);border:1px solid var(--line);clip-path:polygon(16px 0,100% 0,100% calc(100% - 16px),calc(100% - 16px) 100%,0 100%,0 16px)}
+.panel::before{content:"";position:absolute;left:0;top:0;width:22px;height:22px;border-top:2px solid var(--ice);border-left:2px solid var(--ice);transform:translate(-1px,-1px) skew(0)}
+.ptab{display:inline-block;font:700 15px var(--ui);letter-spacing:.18em;text-transform:uppercase;color:#e9f6fb;background:rgba(44,159,196,.35);border:1px solid var(--line);padding:3px 30px 3px 14px;clip-path:polygon(0 0,100% 0,calc(100% - 14px) 100%,0 100%)}
+
+/* bottom description band + button hints */
+.band{position:absolute;left:36px;right:36px;bottom:58px;height:38px;display:flex;align-items:center;padding:0 18px;background:var(--panel-2);border:1px solid var(--line);font:500 19px var(--ui);letter-spacing:.04em;color:#e7f4fa;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.band span{overflow:hidden;text-overflow:ellipsis}
+.band.bad{border-color:var(--mars);color:#ffd3c0}
+.foot{position:absolute;left:36px;right:36px;bottom:18px;height:28px;display:flex;align-items:center;gap:22px;font:700 14px var(--hud);letter-spacing:.12em;color:var(--ice)}
+.foot .fl{font:500 15px var(--ui);letter-spacing:.06em;color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.foot .grow{flex:1}
+.hint{display:flex;align-items:center;gap:7px;flex:none}
+button.hint{font:700 14px var(--hud);letter-spacing:.12em;color:var(--ice)}
+button.hint:hover span{color:#fff}
+.gl{width:22px;height:22px;flex:none}
+
+/* ---------- title screen */
+.brand{position:absolute;left:52px;top:40px;display:flex;align-items:center;gap:14px}
+.brand img{width:64px;height:64px}
+.brand .bt{font:900 20px var(--hud);letter-spacing:.1em}
+.brand .ver{font:600 13px var(--ui);letter-spacing:.3em;color:var(--mute)}
+.menu{position:absolute;left:52px;top:150px;width:380px;display:flex;flex-direction:column;gap:8px}
+.mi{position:relative;height:62px;display:flex;align-items:center;gap:14px;padding:0 18px 0 24px;background:rgba(9,32,44,.45);border:1px solid var(--line-dim);clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background .12s;width:100%}
+.mi .k{font:900 21px var(--hud);letter-spacing:.14em;color:#cfe6f0}
+.mi .s{font:500 15px var(--ui);color:var(--mute);letter-spacing:.06em}
+.mi .num{font:700 12px var(--hud);color:var(--line);width:22px}
+.mi .tag{margin-left:auto;font:700 12px var(--ui);letter-spacing:.2em;padding:2px 8px;border:1px solid var(--mars);color:var(--mars)}
+.mi .tag.off{border-color:var(--mute);color:var(--mute)}
+.mi.sel{background:linear-gradient(90deg,rgba(63,180,255,.42),rgba(63,180,255,.08));border-color:var(--ice)}
+.mi.sel .k{color:#fff;text-shadow:0 0 10px rgba(95,224,255,.7)}
+.mi.sel::before{content:"";position:absolute;left:6px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:10px solid var(--amber)}
+.mi.dim{cursor:default}
+.mi.dim .k,.mi.dim.sel .k{color:#5f7a8a;text-shadow:none}
+.hero{position:absolute;left:480px;top:96px;right:36px;bottom:112px}
+.hero .logo{position:absolute;left:50%;top:6px;height:300px;filter:drop-shadow(0 10px 30px rgba(0,0,0,.6));transform:translateX(-50%)}
+.readout{position:absolute;left:40px;right:40px;bottom:0;height:190px;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:18px}
+.stat{padding:12px 18px}
+.stat table{width:100%;border-collapse:collapse;font:600 17px var(--ui);letter-spacing:.08em;text-transform:uppercase}
+.stat td{padding:2px 0;color:#bfe0ee;white-space:nowrap}
+.stat td:last-child{text-align:right;font-family:var(--hud);font-weight:700;font-size:14px;color:#fff}
+.stat td.ok{color:var(--ok)!important}
+.stat td.bad{color:var(--mars)!important}
+.stat td.warn{color:var(--amber)!important}
+.ready{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;padding:16px 22px;gap:10px}
+.big{font:900 54px var(--hud);color:var(--cyan);letter-spacing:.02em;line-height:1;text-shadow:0 0 18px rgba(63,180,255,.45);white-space:nowrap}
+.big.word{font-size:30px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+.big.word.long{font-size:20px}
+.big small{font:700 16px var(--hud);letter-spacing:.2em;margin-left:8px;color:var(--ice)}
+.pill{display:flex;align-items:center;gap:10px;font:700 15px var(--ui);letter-spacing:.22em;text-transform:uppercase;color:var(--ok)}
+.pill i{width:10px;height:10px;background:currentColor;box-shadow:0 0 10px currentColor;animation:blink 1.6s infinite}
+.pill.warn{color:var(--amber)}.pill.bad{color:var(--mars)}.pill.live{color:var(--ice)}
+@keyframes blink{50%{opacity:.25}}
+
+/* ---------- shared main-pane bits */
+.lead{position:absolute;left:52px;top:96px;width:360px}
+.lead h2{font:900 26px var(--hud);letter-spacing:.08em;margin:10px 0 10px;color:#fff}
+.lead p{font:500 17px/1.35 var(--ui);color:#a9c7d4;margin:0 0 12px;overflow-wrap:anywhere}
+.lead em{font-style:normal;color:var(--ice)}
+.rule{height:3px;width:120px;background:linear-gradient(90deg,var(--mars),transparent);margin-bottom:14px}
+.main{left:450px;top:96px;right:36px;bottom:112px}
+.label{font:700 13px var(--hud);letter-spacing:.24em;color:var(--ice);margin-bottom:10px;display:flex;justify-content:space-between}
+.label span{color:var(--mute)}
+.field{display:flex;gap:10px}
+.field .in{flex:1;min-width:0;height:42px;background:rgba(2,10,18,.8);border:1px solid var(--line);display:flex;align-items:center;padding:0 14px;font:600 17px var(--ui);color:#fff;letter-spacing:.04em}
+.field .in::placeholder{color:#55788a}
+.field .in.sel,.field .in:focus{border-color:var(--amber);outline:none}
+.btn{height:42px;display:inline-flex;align-items:center;justify-content:center;padding:0 26px;font:700 15px var(--hud);letter-spacing:.16em;color:#e6f6fc;background:rgba(44,159,196,.3);border:1px solid var(--line);clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);cursor:pointer;flex:none}
+.btn.primary{background:linear-gradient(90deg,var(--mars-2),var(--mars));border-color:var(--mars);color:#fff}
+.btn:hover{background:rgba(63,180,255,.45)}
+.btn.primary:hover{filter:brightness(1.12)}
+.btn.sel{background:rgba(63,180,255,.55);color:#fff;box-shadow:inset 0 0 0 2px var(--amber)}
+.btn.primary.sel{background:linear-gradient(90deg,var(--mars-2),var(--mars));box-shadow:inset 0 0 0 2px var(--amber);filter:brightness(1.15)}
+.btn[aria-disabled="true"]{opacity:.4;cursor:default}
+.row{display:flex;align-items:center;gap:14px;padding:11px 4px;border-bottom:1px solid rgba(63,180,255,.14);width:100%}
+button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)}
+.row .nm{font:600 18px var(--ui);letter-spacing:.06em}
+.row .nt{font:500 14px var(--ui);color:var(--mute)}
+.nt.msg{font:500 15px/1.35 var(--ui);color:#a9c7d4;padding:10px 4px 0;overflow-wrap:anywhere}
+.sw{width:46px;height:22px;border:1px solid var(--line);position:relative;background:rgba(2,10,18,.8);flex:none}
+.sw i{position:absolute;top:3px;left:3px;width:18px;height:14px;background:#335466}
+.sw.on i{left:23px;background:var(--ice);box-shadow:0 0 8px var(--ice)}
+.dot{width:12px;height:12px;flex:none;border:1px solid var(--mute)}
+.done .dot{background:var(--ok);border-color:var(--ok);box-shadow:0 0 8px var(--ok)}
+.run .dot{background:var(--amber);border-color:var(--amber);animation:blink .8s infinite}
+.fail .dot{background:var(--mars);border-color:var(--mars);box-shadow:0 0 8px var(--mars)}
+.fail .right{color:var(--mars)}
+.wait{opacity:.5}
+.right{margin-left:auto;font:700 14px var(--hud);letter-spacing:.08em;color:#fff;white-space:nowrap}
+.actions{display:flex;justify-content:flex-end;gap:12px;margin-top:18px}
+
+/* ---------- build screen */
+.steps{position:absolute;left:52px;top:96px;width:370px;bottom:112px;padding:16px 14px}
+.step{display:flex;align-items:center;gap:12px;padding:7px 6px;font:600 16px var(--ui);letter-spacing:.06em}
+.step .n{font:700 12px var(--hud);color:var(--line);width:24px;flex:none}
+.step.done{color:#9fc6d6}.step.done .n{color:var(--ok)}
+.step.run{background:linear-gradient(90deg,rgba(63,180,255,.35),transparent);color:#fff}
+.step.run .n{color:var(--amber)}
+.step.wait{opacity:.45}
+.step.failed{background:linear-gradient(90deg,rgba(255,106,47,.3),transparent);color:#ffd3c0}
+.step.failed .n,.step.failed .r{color:var(--mars)}
+.step.stopped .n,.step.stopped .r{color:var(--amber)}
+.step .r{margin-left:auto;font:700 11px var(--hud);color:var(--mute);letter-spacing:.1em;white-space:nowrap}
+.gauge{position:absolute;left:0;top:0;bottom:0;width:30px}
+.bigpct{font:900 120px var(--hud);line-height:.9;color:var(--cyan);text-shadow:0 0 26px rgba(63,180,255,.5);letter-spacing:-.01em}
+.bigpct small{font:900 30px var(--hud);color:var(--ice);margin-left:6px}
+.bar{height:16px;border:1px solid var(--line);background:rgba(2,10,18,.8);position:relative;margin:14px 0 6px}
+.bar i{position:absolute;left:2px;top:2px;bottom:2px;max-width:calc(100% - 4px);background:repeating-linear-gradient(90deg,var(--cyan) 0 10px,transparent 10px 13px)}
+.sub{display:flex;justify-content:space-between;font:600 15px var(--ui);letter-spacing:.14em;color:var(--mute);text-transform:uppercase}
+.log{font:500 14px/1.45 ui-monospace,Menlo,Consolas,monospace;color:#6fa6bd;background:rgba(2,10,18,.75);border:1px solid rgba(63,180,255,.2);padding:10px 14px;height:186px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end}
+.log div{white-space:pre;overflow:hidden;text-overflow:ellipsis;min-height:1.45em}
+
+/* ---------- settings */
+.setpanel{display:flex;flex-direction:column}
+.tabs{display:flex;gap:6px;align-items:center;margin-bottom:12px;flex:none}
+.tabs button.gl{width:34px}
+.tab{font:700 14px var(--hud);letter-spacing:.1em;padding:8px 14px;white-space:nowrap;color:var(--mute);border:1px solid var(--line-dim);clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);cursor:pointer}
+.tab.on{color:#021018;background:var(--ice);border-color:var(--ice)}
+.setrows{flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+.set{display:flex;align-items:center;width:100%;height:46px;padding:0 14px;border-bottom:1px solid rgba(63,180,255,.12);font:600 18px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:#cfe6f0}
+.set.sel{background:linear-gradient(90deg,rgba(63,180,255,.35),rgba(63,180,255,.04));color:#fff}
+.set.lock,button.row[aria-disabled="true"]{opacity:.55;cursor:default}
+.set .v{margin-left:auto;display:flex;align-items:center;gap:14px;font:700 15px var(--hud);letter-spacing:.1em;color:#fff;min-width:250px;justify-content:space-between}
+.set .arr{padding:8px 4px;display:flex}
+.set .arr.hide{visibility:hidden}
+.set .mod{width:6px;height:6px;background:var(--amber);margin-left:10px;flex:none}
+.tri{width:0;height:0;border:7px solid transparent}
+.tri.l{border-right:10px solid var(--amber);border-left:0}
+.tri.r{border-left:10px solid var(--amber);border-right:0}
+.set:not(.sel) .tri{opacity:.25}
+.sv{display:flex;align-items:center;gap:12px}
+.sbar{width:110px;height:10px;border:1px solid var(--line);background:rgba(2,10,18,.8);position:relative}
+.sbar i{position:absolute;left:1px;top:1px;bottom:1px;background:var(--cyan)}
+.press{color:var(--amber);animation:blink .8s infinite}
+.setpanel .actions{flex:none;margin-top:12px}
+.preview{position:absolute;right:36px;top:96px;width:300px;bottom:112px;padding:16px}
+.mini{height:150px;margin:8px 0 12px;border:1px solid var(--line);background:#050d1a;position:relative;overflow:hidden}
+.mini .uw{position:absolute;top:22px;bottom:22px;left:0;right:0;border-top:1px dashed var(--ice);border-bottom:1px dashed var(--ice);background:linear-gradient(180deg,#0e2a46,#1d1210)}
+.mini .uw.box{border:1px dashed var(--ice)}
+.mini span{position:absolute;font:700 10px var(--hud);letter-spacing:.14em;color:var(--amber)}
+.note{font:500 15px/1.35 var(--ui);color:#a9c7d4}
+.pv{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(63,180,255,.14);font:600 12px var(--ui);letter-spacing:.2em;color:var(--mute)}
+.pv b{font:700 13px var(--hud);letter-spacing:.08em;color:#fff;text-transform:uppercase;text-align:right}
+.pvs{margin-top:14px}
+
+@media (prefers-reduced-motion:reduce){
+  .screen.on,.pill i,.run .dot,.press{animation:none}
+  .mi{transition:none}
+}
+</style>
+</head>
+<body>
+
+<div class="frame" id="frame"><div class="win">
+  <svg class="tunnel" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <defs><linearGradient id="tl" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1d4fd8"/><stop offset="1" stop-color="#22c3ff"/></linearGradient></defs>
+    <polygon points="903.3,350.0 860.0,370.0 816.7,350.0 816.7,310.0 860.0,290.0 903.3,310.0" fill="none" stroke="url(#tl)" stroke-width="1.00" opacity="0.70"/>
+<polygon points="917.2,356.4 860.0,382.8 802.8,356.4 802.8,303.6 860.0,277.2 917.2,303.6" fill="none" stroke="url(#tl)" stroke-width="1.35" opacity="0.65"/>
+<polygon points="935.4,364.8 860.0,399.7 784.6,364.8 784.6,295.2 860.0,260.3 935.4,295.2" fill="none" stroke="url(#tl)" stroke-width="1.70" opacity="0.61"/>
+<polygon points="959.6,376.0 860.0,422.0 760.4,376.0 760.4,284.0 860.0,238.0 959.6,284.0" fill="none" stroke="url(#tl)" stroke-width="2.05" opacity="0.56"/>
+<polygon points="991.5,390.7 860.0,451.4 728.5,390.7 728.5,269.3 860.0,208.6 991.5,269.3" fill="none" stroke="url(#tl)" stroke-width="2.40" opacity="0.52"/>
+<polygon points="1033.5,410.1 860.0,490.3 686.5,410.1 686.5,249.9 860.0,169.7 1033.5,249.9" fill="none" stroke="url(#tl)" stroke-width="2.75" opacity="0.47"/>
+<polygon points="1089.1,435.8 860.0,541.6 630.9,435.8 630.9,224.2 860.0,118.4 1089.1,224.2" fill="none" stroke="url(#tl)" stroke-width="3.10" opacity="0.43"/>
+<polygon points="1162.4,469.7 860.0,609.3 557.6,469.7 557.6,190.3 860.0,50.7 1162.4,190.3" fill="none" stroke="url(#tl)" stroke-width="3.45" opacity="0.38"/>
+<polygon points="1259.1,514.3 860.0,698.7 460.9,514.3 460.9,145.7 860.0,-38.7 1259.1,145.7" fill="none" stroke="url(#tl)" stroke-width="3.80" opacity="0.34"/>
+<polygon points="1386.8,573.3 860.0,816.7 333.2,573.3 333.2,86.7 860.0,-156.7 1386.8,86.7" fill="none" stroke="url(#tl)" stroke-width="4.15" opacity="0.29"/>
+<polygon points="1555.4,651.2 860.0,972.4 164.6,651.2 164.6,8.8 860.0,-312.4 1555.4,8.8" fill="none" stroke="url(#tl)" stroke-width="4.50" opacity="0.25"/>
+<polygon points="1777.9,754.0 860.0,1178.0 -57.9,754.0 -57.9,-94.0 860.0,-518.0 1777.9,-94.0" fill="none" stroke="url(#tl)" stroke-width="4.85" opacity="0.20"/>
+<polygon points="2071.7,889.7 860.0,1449.3 -351.7,889.7 -351.7,-229.7 860.0,-789.3 2071.7,-229.7" fill="none" stroke="url(#tl)" stroke-width="5.20" opacity="0.16"/>
+<polygon points="2459.4,1068.7 860.0,1807.5 -739.4,1068.7 -739.4,-408.7 860.0,-1147.5 2459.4,-408.7" fill="none" stroke="url(#tl)" stroke-width="5.55" opacity="0.11"/>
+<line x1="860" y1="330" x2="3675" y2="1630" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="860" y2="2930" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="-1955" y2="1630" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="-1955" y2="-970" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="860" y2="-2270" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+<line x1="860" y1="330" x2="3675" y2="-970" stroke="#1d6fd8" stroke-width="1" opacity=".35"/>
+  </svg>
+
+  <!-- ================= TITLE ================= -->
+  <section class="screen" id="title" aria-label="Main menu">
+    <div class="brand"><img src="/icon.png" alt=""><div><div class="bt" id="t-code">PHOBOS</div><div class="ver" id="t-ver"></div></div></div>
+    <nav class="menu" aria-label="Main menu">
+      <button class="mi" data-nav data-act="play" id="t-play"><span class="num">01</span><span><span class="k" style="display:block">SORTIE</span><span class="s">Play the game</span></span></button>
+      <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s">Disc image and build</span></span></button>
+      <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Texture pack</span></span><span class="tag" id="t-tag"></span></button>
+      <button class="mi" data-nav data-act="go" data-to="settings"><span class="num">04</span><span><span class="k" style="display:block">SYSTEM</span><span class="s">Display, graphics, controls</span></span></button>
+      <button class="mi" data-nav data-act="exit"><span class="num">05</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
+    </nav>
+    <div class="hero">
+      <img class="logo" src="/patch.png" alt="Phobos, Nest Program mission patch">
+      <div class="readout">
+        <div class="panel stat" style="position:relative"><span class="ptab">Status</span>
+          <table id="t-stat"></table>
+        </div>
+        <div class="panel ready" style="position:relative">
+          <div class="pill" id="t-pill"><i></i><span></span></div>
+          <div class="big" id="t-big"></div>
+          <div class="note" id="t-note"></div>
+        </div>
+      </div>
+    </div>
+    <div class="foot"><div class="fl">Build from your own disc · nothing is downloaded</div><div class="grow"></div><span data-hints="x"></span></div>
+  </section>
+
+  <!-- ================= SETUP ================= -->
+  <section class="screen" id="setup" aria-label="Disc image">
+    <div class="head"><h1 class="ttl">ASSEMBLY</h1><div class="bar"></div><div class="crumb">Phobos / <b>Disc</b></div></div>
+    <div class="lead">
+      <span class="ptab">Disc image</span>
+      <h2>SELECT YOUR DISC</h2>
+      <div class="rule"></div>
+      <p>Choose the <em>ISO</em> you dumped from your own PlayStation 2 disc. Nothing is downloaded or sent anywhere.</p>
+      <p>The launcher turns the game's code into a native program on this PC. You only need to do this once.</p>
+    </div>
+    <div class="panel main" style="padding:24px 26px">
+      <div class="label"><label for="s-path">DISC IMAGE</label><span id="s-want"></span></div>
+      <div class="field"><input class="in" id="s-path" data-nav data-act="check" spellcheck="false" autocomplete="off" placeholder="Path to the .iso file"><button class="btn" data-nav data-act="check">CHECK</button><button class="btn" data-nav data-act="browse">BROWSE</button></div>
+      <div style="margin-top:8px" id="s-list"></div>
+      <div class="actions" id="s-act"></div>
+    </div>
+    <div class="foot"><div class="fl">Stop any time, the next build picks up from the last finished step</div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
+  <!-- ================= BUILD ================= -->
+  <section class="screen" id="build" aria-label="Build">
+    <div class="head"><h1 class="ttl">ASSEMBLY</h1><div class="bar"></div><div class="crumb">Phobos / <b>Build</b></div></div>
+    <div class="panel steps">
+      <span class="ptab">Build steps</span>
+      <div style="height:10px"></div>
+      <div id="b-steps"></div>
+    </div>
+    <div class="panel main" style="left:450px;padding:22px 26px 22px 64px">
+      <svg class="gauge" viewBox="0 0 30 400" preserveAspectRatio="none" style="left:20px;top:22px;bottom:22px;height:calc(100% - 44px)" aria-hidden="true">
+        <rect x="6" y="2" width="16" height="396" fill="none" stroke="#3fb4ff" stroke-width="2"/>
+        <rect id="b-gauge" x="9" y="396" width="10" height="0" fill="#3fb4ff"/>
+      </svg>
+      <div class="label" id="b-label"></div>
+      <div class="bigpct" id="b-pct"></div>
+      <div class="bar" role="progressbar" aria-label="Build progress" aria-valuemin="0" aria-valuemax="100" id="b-bar"><i></i></div>
+      <div class="sub"><span id="b-state"></span><span id="b-count"></span></div>
+      <div class="log" style="margin-top:14px" id="b-log" aria-label="Build log"></div>
+      <div class="actions" style="margin-top:12px" id="b-act"></div>
+    </div>
+    <div class="foot"><div class="fl" id="b-foot"></div><div class="grow"></div><span data-hints="o"></span></div>
+  </section>
+
+  <!-- ================= MODS ================= -->
+  <section class="screen" id="mods" aria-label="Texture pack">
+    <div class="head"><h1 class="ttl">PARTS</h1><div class="bar"></div><div class="crumb">Phobos / <b>Texture pack</b></div></div>
+    <div class="lead">
+      <span class="ptab">Texture pack</span>
+      <h2>TEXTURE PACK</h2>
+      <div class="rule"></div>
+      <p>A texture pack swaps the game's textures for new ones. It uses PCSX2's replacement format: PNG or DDS files named by the texture's hash.</p>
+      <p>Put the pack's files in the pack folder, or point PACK FOLDER at a pack you already have.</p>
+      <p id="m-where"></p>
+    </div>
+    <div class="panel main" style="padding:24px 26px">
+      <div class="label">TEXTURE PACK</div>
+      <button class="row" data-nav data-act="tp" id="m-tp" role="switch"><span class="sw" id="m-sw"><i></i></span><span><span class="nm" style="display:block">Use the texture pack</span><span class="nt">Off shows the game's own textures. Applies the next time the game starts.</span></span></button>
+      <div class="label" style="margin-top:22px"><label for="m-dir">PACK FOLDER</label></div>
+      <div class="field"><input class="in" id="m-dir" data-nav data-act="savedir" spellcheck="false" autocomplete="off"><button class="btn" data-nav data-act="savedir">SAVE</button></div>
+      <div class="nt msg">Leave it empty to use the "texture pack" folder beside the settings file.</div>
+      <div id="m-list" style="margin-top:6px"></div>
+      <div class="actions"><button class="btn" data-nav data-act="open" data-what="texture_pack">OPEN FOLDER</button></div>
+    </div>
+    <div class="foot"><div class="fl" id="m-foot"></div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
+  <!-- ================= SETTINGS ================= -->
+  <section class="screen" id="settings" aria-label="Settings">
+    <div class="head"><h1 class="ttl">SYSTEM</h1><div class="bar"></div><div class="crumb">Phobos / <b>Settings</b></div></div>
+    <div class="panel main setpanel" style="left:36px;right:360px;padding:18px 22px">
+      <div class="tabs" role="tablist" id="g-tabs"></div>
+      <div class="setrows" id="g-rows"></div>
+      <div class="actions"><button class="btn" data-nav data-act="resettab" id="g-reset">RESET TAB</button></div>
+    </div>
+    <div class="panel preview" id="g-prev"></div>
+    <div class="foot"><div class="fl" id="g-foot"></div><div class="grow"></div><span data-hints="txo"></span></div>
+  </section>
+
+  <div class="band" id="band" role="status" aria-live="polite"><span></span></div>
+  <div class="scan"></div><div class="vign"></div>
+</div></div>
+
+<script>
+"use strict";
+const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const TOKEN = $('meta[name="affogato-token"]').content;
+const SCREENS = ["title", "setup", "build", "mods", "settings"];
+const LOCKED = "The game is running: settings are locked until it closes.";
+const GLYPH = {
+  x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#5ab0ff" stroke-width="2.2"/></svg>',
+  o: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="#ff4b5c" stroke-width="2"/></svg>',
+  t: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M12 6.5l6 10H6z" fill="none" stroke="#3fe09a" stroke-width="2" stroke-linejoin="round"/></svg>',
+  shoulder: n => `<svg class="gl" style="width:34px" viewBox="0 0 34 22" aria-hidden="true"><rect x="1" y="3" width="32" height="16" rx="6" fill="#0b1a28" stroke="#2c9fc4"/><text x="17" y="15.5" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9" fill="#d6ecf5">${n}</text></svg>`,
+};
+// The foot hints: SELECT is a pad/keyboard hint; BACK and DEFAULT are also buttons for the mouse.
+$$("[data-hints]").forEach(el => el.outerHTML = [...el.dataset.hints].map(h =>
+  h === "x" ? `<div class="hint">${GLYPH.x}<span>SELECT</span></div>`
+  : h === "o" ? `<button class="hint" tabindex="-1" data-act="back">${GLYPH.o}<span>BACK</span></button>`
+  : `<button class="hint" tabindex="-1" data-act="default">${GLYPH.t}<span>DEFAULT</span></button>`).join(""));
+
+let S = null;                  // the last GET /api/state
+let screen = "title", tab = 0, binding = null, flashMsg = null, flashTimer = 0, lost = null, exited = false;
+const sel = {title: 0, setup: 0, build: 0, mods: 0, settings: 0};
+const dirty = {path: false, dir: false};
+
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
+const pad2 = n => String(n).padStart(2, "0");
+const mmss = s => `${pad2(Math.floor(s / 60))}:${pad2(Math.floor(s % 60))}`;
+function setHTML(el, html) { if (el._h !== html) { el._h = html; el.innerHTML = html; } }
+function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
+
+// ---------------------------------------------------------------- the API
+async function api(path, body) {
+  const post = body !== undefined;
+  const r = await fetch("/api/" + path, {
+    method: post ? "POST" : "GET", cache: "no-store",
+    headers: post ? {"X-Affogato-Token": TOKEN, "Content-Type": "application/json"} : {"X-Affogato-Token": TOKEN},
+    body: post ? JSON.stringify(body) : undefined,
+  });
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error(j.error || `The launcher answered with error ${r.status}.`);
+  return j;
+}
+async function post(path, body = {}) {
+  try { return await api(path, body); } catch (e) { flash(e instanceof TypeError ? "Can't reach the launcher." : e.message, true); return null; }
+}
+function flash(text, bad = false, ms = 6000) {
+  flashMsg = {text, bad};
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { flashMsg = null; render(); }, ms);
+  render();
+}
+async function poll() {
+  if (exited) return;
+  try { S = await api("state"); lost = null; }
+  catch (e) { lost = e instanceof TypeError ? "Lost the launcher. Start it again with python launcher/affogato.py." : e.message; }
+  render();
+  setTimeout(poll, S && S.build.running ? 500 : 1000);
+}
+
+// ---------------------------------------------------------------- the catalog
+const shownRow = r => !r.platforms || r.platforms.includes(S.platform);
+const allRows = () => S.catalog.tabs.flatMap(t => t.rows);
+const findRow = k => allRows().find(r => r.key === k && shownRow(r));
+const val = r => S.settings.values[r.key] ?? r.default;
+const isOn = v => ["on", "1", "true", "yes"].includes(v);     // the engine's SettingOn()
+function vlabel(r, v = val(r)) {
+  if (r.kind === "choice") { const i = r.values.indexOf(v); return i < 0 ? v : (r.labels?.[i] ?? v); }
+  if (r.kind === "slider") return `${v}${r.unit || ""}`;
+  return v || "NONE";
+}
+const tabs = () => S.catalog.tabs.map(t => ({...t, rows: t.rows.filter(r => shownRow(r) && r.screen !== "mods" && r.kind !== "path")})).filter(t => t.rows.length);
+const curTab = () => { const t = tabs(); tab = Math.max(0, Math.min(tab, t.length - 1)); return t[tab]; };
+
+// ---------------------------------------------------------------- what to do next
+const DISC_WORD = {verified: "VERIFIED", missing: "NOT SET", not_found: "NOT FOUND", wrong_disc: "WRONG DISC", unreadable: "UNREADABLE"};
+function buildPhase(b) {
+  if (b.running) return "running";
+  if (b.error) return "failed";
+  if (b.steps.some(s => s.status === "stopped")) return "stopped";
+  if (b.steps.length && b.steps.every(s => s.status === "done")) return "done";
+  return b.steps.some(s => s.status === "done") ? "partial" : "idle";
+}
+function nextStep() {        // one plain sentence for the title screen's band
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  if (S.game_running) return {text: "The game is running. Settings are locked until it closes."};
+  if (ph === "running") return {text: `Building the port: ${b.steps[b.current]?.name ?? "working"}.`};
+  if (d.status === "missing") return {text: "Choose your disc image in ASSEMBLY to get started."};
+  if (d.status !== "verified") return {text: d.message || "The disc image can't be used. Choose it again in ASSEMBLY.", bad: true};
+  if (ph === "failed") return {text: "The last build failed. Open ASSEMBLY to see the log and try again.", bad: true};
+  if (!b.exists) return {text: "The disc checks out. Build the port in ASSEMBLY."};
+  return {text: "Ready for sortie. The port is built and the disc is verified."};
+}
+function bandFor() {
+  if (flashMsg) return flashMsg;
+  if (exited) return {text: "The launcher has closed. You can close this window."};
+  if (lost) return {text: lost, bad: true};
+  if (!S) return {text: "Connecting to the launcher."};
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  if (screen === "title") return nextStep();
+  if (screen === "setup") {
+    if (ph === "running") return {text: "A build is running. Open it with VIEW BUILD."};
+    if (S.game_running) return {text: "The game is running. Close it to build again."};
+    if (d.status === "missing") return {text: "Choose the disc image, then check it."};
+    if (d.status !== "verified") return {text: d.message || "The disc image can't be used.", bad: true};
+    return {text: b.exists ? "The disc checks out and the port is built."
+      : ph === "partial" || ph === "stopped" ? "The disc checks out. Resume the build from the last finished step."
+      : "The disc checks out. Start the build to make the native port."};
+  }
+  if (screen === "build") {
+    if (ph === "running") return {text: "Building the port. Stop any time, the next build resumes from the last finished step."};
+    if (ph === "failed") return {text: b.error, bad: true};
+    if (ph === "stopped") return {text: "The build was stopped. Resume picks up from the last finished step."};
+    if (ph === "done") return {text: "Ready for sortie. The native build is in place."};
+    if (d.status !== "verified") return {text: "Check your disc image first, then start the build."};
+    return {text: "Start the build when you're ready."};
+  }
+  if (S.settings.locked) return {text: LOCKED};
+  if (screen === "mods") return {text: "Texture pack changes apply the next time the game starts."};
+  const r = selRow();
+  if (!r) return {text: ""};
+  if (binding === r.key) return {text: `Press the key for ${r.label}. Esc cancels.`};
+  if (r.kind === "choice") return {text: `${r.label}: ${(r.labels || r.values).join(", ")}.`};
+  if (r.kind === "slider") return {text: `${r.label}: ${r.min} to ${r.max}${r.unit || ""}.`};
+  return {text: `${r.label}: press Enter, then the key to use.`};
+}
+
+// ---------------------------------------------------------------- rendering
+function render() {
+  if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, mods: renderMods, settings: renderSettings})[screen]();
+  const band = bandFor(), el = $("#band");
+  el.classList.toggle("bad", !!band.bad);
+  setText(el.firstChild, band.text);
+  el.title = band.text;
+  applySel(false);
+}
+
+function renderTitle() {
+  const d = S.disc, b = S.build, ph = buildPhase(b);
+  setText($("#t-code"), S.game.codename);
+  setText($("#t-ver"), `AC2 RECOMP · v${S.game.version}`);
+  const play = $("#t-play");
+  play.classList.toggle("dim", !S.ready);
+  play.setAttribute("aria-disabled", String(!S.ready));
+  const tp = findRow("texture_pack"), tpOn = tp ? isOn(val(tp)) : true;
+  const tag = $("#t-tag");
+  setText(tag, tpOn ? "ON" : "OFF");
+  tag.classList.toggle("off", !tpOn);
+
+  const rr = findRow("renderer");
+  const buildWord = b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"];
+  setHTML($("#t-stat"),
+    `<tr><td>Disc image</td><td class="${d.status === "verified" ? "ok" : d.status === "missing" ? "warn" : "bad"}">${DISC_WORD[d.status] || esc(d.status)}</td></tr>` +
+    `<tr><td>Region</td><td>${esc(d.region || "—")}</td></tr>` +
+    `<tr><td>Native build</td><td class="${buildWord[1]}">${esc(buildWord[0])}</td></tr>` +
+    `<tr><td>Renderer</td><td>${esc((rr ? vlabel(rr) : S.settings.values.renderer ?? "auto").toUpperCase())}</td></tr>`);
+
+  const pill = S.game_running ? ["Game running", "live"] : b.running ? ["Building", "warn"] : S.ready ? ["System ready", ""] : d.status !== "verified" ? ["Disc needed", "bad"] : ["Build needed", "warn"];
+  const p = $("#t-pill");
+  p.className = "pill " + pill[1];
+  setText(p.lastChild, pill[0]);
+
+  const fr = findRow("frame_rate"), res = findRow("resolution");
+  let big = "";
+  if (fr) {
+    const v = val(fr);
+    big = /^\d+$/.test(v) ? `${esc(v)}<small>FPS</small>` : `${esc(vlabel(fr).toUpperCase())}<small>FPS</small>`;
+    $("#t-big").classList.toggle("word", !/^\d+$/.test(v));
+  } else if (res) {
+    big = esc(vlabel(res).toUpperCase());
+    $("#t-big").classList.add("word");
+    $("#t-big").classList.toggle("long", big.length > 10);
+  }
+  setHTML($("#t-big"), big);
+  const asp = findRow("aspect"), fs = findRow("fullscreen");
+  setText($("#t-note"), [res && vlabel(res), asp && vlabel(asp), fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed")].filter(Boolean).join(" · "));
+}
+
+function buildActions(b, d) {     // [label, from, primary] for SETUP and BUILD
+  const ph = buildPhase(b);
+  if (ph === "partial" || ph === "stopped" || ph === "failed") return [["REBUILD ALL", "start", false], [ph === "failed" ? "RETRY" : "RESUME BUILD", "resume", true]];
+  if (ph === "done") return [["REBUILD ALL", "start", true]];
+  return [["START BUILD", "start", true]];
+}
+function buildButtons(b, d) {
+  const off = d.status !== "verified" || S.game_running;
+  return buildActions(b, d).map(([label, from, primary]) =>
+    `<button class="btn${primary ? " primary" : ""}" data-nav data-act="build" data-from="${from}" aria-disabled="${off}">${label}</button>`).join("");
+}
+
+function renderSetup() {
+  const d = S.disc, b = S.build;
+  setText($("#s-want"), `${S.game.title.toUpperCase()} · ${S.game.executable}`);
+  const inp = $("#s-path");
+  if (document.activeElement !== inp && !dirty.path && inp.value !== (d.path || "")) { inp.value = d.path || ""; inp.scrollLeft = inp.scrollWidth; }     // (the file name in view)
+  const exe = S.game.executable.toUpperCase();
+  const size = d.size != null ? `${(d.size / 1e9).toFixed(2)} GB` : d.status === "not_found" ? "NOT FOUND" : "—";
+  const found = d.size != null ? "done" : d.status === "not_found" ? "fail" : "wait";
+  const boot = !d.boot ? "wait" : d.boot.toUpperCase() === exe ? "done" : "fail";
+  const reg = !d.region ? "wait" : boot === "done" ? "done" : "";
+  setHTML($("#s-list"),
+    `<div class="row ${found}"><div class="dot"></div><div class="nm">Disc image found</div><div class="right">${esc(size)}</div></div>` +
+    `<div class="row ${boot}"><div class="dot"></div><div class="nm">PlayStation 2 boot executable</div><div class="right">${esc(d.boot || "—")}</div></div>` +
+    `<div class="row ${reg}"><div class="dot"></div><div class="nm">Region</div><div class="right">${esc(d.region || "—")}</div></div>` +
+    (d.message ? `<div class="nt msg">${esc(d.message)}</div>` : ""));
+  setHTML($("#s-act"), b.running ? `<button class="btn primary" data-nav data-act="go" data-to="build">VIEW BUILD</button>` : buildButtons(b, d));
+}
+
+function renderBuild() {
+  const b = S.build, d = S.disc, ph = buildPhase(b), n = b.steps.length;
+  const R = {done: s => s.seconds != null ? mmss(s.seconds) : "DONE", running: s => s.seconds != null ? mmss(s.seconds) : "RUN",
+             waiting: () => "—", failed: () => "FAILED", stopped: () => "STOPPED"};
+  const C = {done: "done", running: "run", waiting: "wait", failed: "failed", stopped: "stopped"};
+  setHTML($("#b-steps"), b.steps.map((s, i) =>
+    `<div class="step ${C[s.status] || ""}"><span class="n">${pad2(i + 1)}</span>${esc(s.name)}<span class="r">${(R[s.status] || (() => ""))(s)}</span></div>`).join(""));
+  const cur = b.current != null ? b.steps[b.current] : null;
+  setText($("#b-label"), ph === "running" && cur ? `${cur.name.toUpperCase()} · STEP ${pad2(b.current + 1)} OF ${pad2(n)}`
+    : {failed: "BUILD FAILED", stopped: "BUILD STOPPED", done: "BUILD COMPLETE", partial: "BUILD PAUSED", idle: "NOT STARTED"}[ph]);
+  const pct = Math.max(0, Math.min(100, b.percent | 0));
+  setHTML($("#b-pct"), `${pct}<small>%</small>`);
+  $("#b-bar i").style.width = pct + "%";
+  $("#b-bar").setAttribute("aria-valuenow", pct);
+  const g = $("#b-gauge"), h = 394 * pct / 100;
+  g.setAttribute("y", 396 - h); g.setAttribute("height", h);
+  setText($("#b-state"), {running: "Running", failed: "Failed", stopped: "Stopped", done: "Done", partial: "Paused", idle: "Waiting"}[ph]);
+  setText($("#b-count"), `${b.steps.filter(s => s.status === "done").length} of ${n} steps done`);
+  setHTML($("#b-log"), b.log.slice(-8).map(l => `<div>${esc(l) || " "}</div>`).join(""));
+  let act;
+  if (ph === "running") act = `<button class="btn" data-nav data-act="stop">STOP</button>`;
+  else if (ph === "done") act = `<button class="btn" data-nav data-act="open" data-what="build_log">OPEN LOG</button><button class="btn primary" data-nav data-act="go" data-to="title">READY FOR SORTIE</button>`;
+  else if (ph === "idle" && d.status !== "verified") act = `<button class="btn primary" data-nav data-act="go" data-to="setup">DISC SETUP</button>`;
+  else act = (ph === "idle" ? "" : `<button class="btn" data-nav data-act="open" data-what="build_log">OPEN LOG</button>`) + buildButtons(b, d);
+  setHTML($("#b-act"), act);
+  setText($("#b-foot"), b.elapsed != null ? `Elapsed ${mmss(b.elapsed)}`
+    : b.built_at ? `Built ${new Date(b.built_at * 1000).toLocaleString()}` : `Log: ${b.log_path}`);
+}
+
+function renderMods() {
+  const tp = S.texture_pack, tpRow = findRow("texture_pack"), dirRow = allRows().find(r => r.kind === "path" && r.screen === "mods" && shownRow(r));
+  setText($("#m-where"), tp.exists ? `${tp.files} file${tp.files === 1 ? "" : "s"} found in the pack folder.` : "The pack folder doesn't exist yet. OPEN FOLDER creates it.");
+  const t = $("#m-tp");
+  t.hidden = !tpRow;
+  if (tpRow) {
+    const on = isOn(val(tpRow));
+    $("#m-sw").classList.toggle("on", on);
+    t.setAttribute("aria-checked", String(on));
+    t.setAttribute("aria-disabled", String(S.settings.locked));
+  }
+  const inp = $("#m-dir");
+  inp.closest(".field").hidden = inp.closest(".field").nextElementSibling.hidden = inp.closest(".field").previousElementSibling.hidden = !dirRow;
+  if (dirRow) {
+    if (document.activeElement !== inp && !dirty.dir) inp.value = S.settings.values[dirRow.key] ?? "";
+    inp.placeholder = tp.dir;
+    inp.disabled = S.settings.locked;
+    inp.nextElementSibling.setAttribute("aria-disabled", String(S.settings.locked));
+  }
+  setHTML($("#m-list"), `<div class="row ${tp.exists ? "done" : "wait"}"><div class="dot"></div><div class="nm" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(tp.dir)}">${esc(tp.dir)}</div><div class="right">${tp.exists ? `${tp.files} FILE${tp.files === 1 ? "" : "S"}` : "NOT FOUND"}</div></div>`);
+  setText($("#m-foot"), tp.exists ? `${tp.files} file${tp.files === 1 ? "" : "s"} in the pack` : "No texture pack folder yet");
+}
+
+function selRow() {
+  const el = $$("[data-nav]", $("#settings"))[sel.settings];
+  return el && el.dataset.key ? findRow(el.dataset.key) : null;
+}
+function rowHTML(r, locked) {
+  const v = val(r), changed = r.key in S.settings.values && S.settings.values[r.key] !== r.default;
+  const arr = (d, hide) => `<span class="arr${hide ? " hide" : ""}" data-act="step" data-d="${d}" aria-hidden="true"><i class="tri ${d < 0 ? "l" : "r"}"></i></span>`;
+  let mid;
+  if (r.kind === "slider") {
+    const pct = Math.max(0, Math.min(100, ((+v - r.min) / (r.max - r.min)) * 100)) || 0;
+    mid = `<span class="sv"><span class="sbar"><i style="width:${pct.toFixed(1)}%"></i></span><span>${esc(v)}${esc(r.unit || "")}</span></span>`;
+  } else if (r.kind === "key") {
+    mid = binding === r.key ? `<span class="press">PRESS A KEY</span>` : `<span>${esc(v || "NONE")}</span>`;
+  } else mid = `<span>${esc(vlabel(r))}</span>`;
+  const isKey = r.kind === "key";
+  return `<button class="set${locked ? " lock" : ""}" data-nav data-act="row" data-key="${esc(r.key)}" aria-disabled="${locked}" ` +
+    `aria-label="${esc(`${r.label}: ${binding === r.key ? "press a key" : vlabel(r)}`)}">` +
+    `<span>${esc(r.label)}</span>${changed ? '<span class="mod" title="Changed from the default"></span>' : ""}` +
+    `<span class="v">${arr(-1, isKey)}${mid}${arr(1, isKey)}</span></button>`;
+}
+function renderSettings() {
+  const ts = tabs(), t = curTab(), locked = S.settings.locked;
+  setHTML($("#g-tabs"),
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="-1" aria-label="Previous tab">${GLYPH.shoulder("L1")}</button>` +
+    ts.map((x, i) => `<button class="tab${i === tab ? " on" : ""}" role="tab" tabindex="-1" aria-selected="${i === tab}" data-act="tabto" data-i="${i}">${esc(x.title)}</button>`).join("") +
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="1" aria-label="Next tab">${GLYPH.shoulder("R1")}</button>`);
+  setHTML($("#g-rows"), t ? t.rows.map(r => rowHTML(r, locked)).join("") : "");
+  $("#g-reset").setAttribute("aria-disabled", String(locked));
+  const sp = S.settings.path;       // (the end of the path is the useful part: pc_settings.ini)
+  setText($("#g-foot"), `Saved to ${sp.length > 60 ? "…" + sp.slice(-57) : sp}`);
+  $("#g-foot").title = sp;
+  const r = selRow();
+  let pv = "";
+  if (r) {
+    pv = `<span class="ptab">${esc(r.label)}</span>`;
+    if (r.key === "aspect") pv += aspectMini(val(r), vlabel(r));
+    else pv += `<div style="height:14px"></div>`;
+    pv += `<div class="note">${esc(r.help || "")}</div><div class="pvs">` +
+      `<div class="pv"><span>NOW</span><b>${esc(binding === r.key ? "press a key" : vlabel(r))}</b></div>` +
+      `<div class="pv"><span>DEFAULT</span><b>${esc(vlabel(r, r.default))}</b></div></div>`;
+    if (r.kind === "key") pv += `<div class="note" style="margin-top:12px">Press Enter or click the row, then the new key. Esc cancels.</div>`;
+  } else if (t) {
+    pv = `<span class="ptab">${esc(t.title)}</span><div class="note" style="margin-top:14px">RESET TAB puts every ${esc(t.title.toLowerCase())} setting back to its default.</div>`;
+  }
+  setHTML($("#g-prev"), pv);
+}
+function aspectMini(v, label) {
+  const m = /^(\d+(?:\.\d+)?):(\d+(?:\.\d+)?)$/.exec(v), W = 266, H = 148;
+  let style = "top:0;bottom:0;left:0;right:0";
+  if (m) {     // the picture's shape inside a 16:9 screen
+    const r = m[1] / m[2];
+    if (r < W / H) { const w = H * r; style = `top:0;bottom:0;left:${(W - w) / 2}px;width:${w}px`; }
+    else { const h = W / r; style = `left:0;right:0;top:${(H - h) / 2}px;height:${h}px`; }
+  }
+  return `<div class="mini" aria-hidden="true"><div class="uw box" style="${style}"></div>` +
+    `<span style="left:8px;top:6px">${esc(label.toUpperCase())}</span><span style="right:8px;bottom:6px">SCREEN 16:9</span></div>`;
+}
+
+// ---------------------------------------------------------------- selection and navigation
+function navItems() { return $$("[data-nav]", $("#" + screen)).filter(e => !e.closest("[hidden]")); }
+function applySel(focus) {
+  const it = navItems();
+  if (!it.length) return;
+  sel[screen] = Math.max(0, Math.min(sel[screen], it.length - 1));
+  it.forEach((e, i) => e.classList.toggle("sel", i === sel[screen]));
+  const cur = it[sel[screen]], a = document.activeElement;
+  if (focus || !a || a === document.body || !a.isConnected || !$("#" + screen).contains(a)) cur.focus({preventScroll: true});
+  if (cur.matches(".set")) cur.scrollIntoView({block: "nearest"});
+}
+function select(el, focus = true) {
+  const i = navItems().indexOf(el);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; if (screen === "settings") binding = null; render(); }
+  if (focus) applySel(true);
+}
+function move(d) {
+  const it = navItems();
+  if (!it.length) return;
+  binding = null;
+  sel[screen] = (sel[screen] + d + it.length) % it.length;
+  render();
+  applySel(true);
+}
+function show(s) {
+  if (!SCREENS.includes(s)) s = "title";
+  screen = s; binding = null;
+  SCREENS.forEach(i => $("#" + i).classList.toggle("on", i === s));
+  history.replaceState(null, "", "#" + s);
+  render();
+  if (s === "title" && S && !S.ready && sel.title === 0) sel.title = 1;     // SORTIE can't be used yet: start on ASSEMBLY
+  if (s === "build") { const i = navItems().findIndex(e => e.matches(".primary")); if (i >= 0) sel.build = i; }
+  applySel(true);
+}
+function switchTab(d) {
+  const n = S ? tabs().length : 0;
+  if (!n) return;
+  tab = (tab + d + n) % n; sel.settings = 0; binding = null;
+  render(); applySel(true);
+}
+
+// ---------------------------------------------------------------- settings changes
+async function setValue(key, value) {
+  if (S.settings.locked) return flash(LOCKED);
+  if (value === null) delete S.settings.values[key]; else S.settings.values[key] = value;
+  render();                                    // shown now; the server's answer (or the next poll) settles it
+  const j = await post("settings", {key, value});
+  if (j && j.settings) { S.settings = j.settings; render(); }
+}
+function stepRow(key, d) {
+  const r = findRow(key);
+  if (!r) return;
+  if (r.kind === "choice") {
+    let i = r.values.indexOf(val(r));
+    if (i < 0) i = Math.max(0, r.values.indexOf(r.default));
+    setValue(key, r.values[(i + d + r.values.length) % r.values.length]);
+  } else if (r.kind === "slider") {
+    const cur = Number.isFinite(+val(r)) ? +val(r) : +r.default;
+    const next = Math.max(r.min, Math.min(r.max, r.min + Math.round((cur + d * r.step - r.min) / r.step) * r.step));
+    if (next !== cur) setValue(key, String(next));
+  }
+}
+function resetRow(r) { if (r && r.key in S.settings.values) setValue(r.key, null); }
+
+// ---------------------------------------------------------------- actions
+async function checkDisc(path) {
+  path = (path || "").trim();
+  if (!path) return flash("Type the path to your disc image, or use BROWSE.", true);
+  flash("Checking the disc.", false, 20000);
+  const j = await post("disc", {path});
+  if (j && j.disc) {
+    S.disc = j.disc; dirty.path = false; flashMsg = null;
+    $("#s-path").value = j.disc.path || path;
+    render();
+  }
+}
+const ACT = {
+  async play() {
+    if (!S.ready) return flash(nextStep().text, nextStep().bad);
+    if (await post("play")) flash("Starting the game.");
+  },
+  assembly() { show(S.build.running ? "build" : "setup"); },
+  go(el) { show(el.dataset.to); },
+  async exit() {
+    if (!(await post("exit"))) return;
+    exited = true; render();
+    window.close();
+  },
+  check() { checkDisc($("#s-path").value); },
+  async browse() {
+    const j = await post("disc/browse");
+    if (!j) return;
+    if (!j.path) return flash("No file chosen. You can also type the path and press CHECK.");
+    $("#s-path").value = j.path;
+    checkDisc(j.path);
+  },
+  async build(el) {
+    if (el.getAttribute("aria-disabled") === "true")
+      return flash(S.game_running ? "Close the game before building." : "Check your disc image first.", true);
+    if (await post("build", {from: el.dataset.from})) { S.build.running = true; show("build"); }
+  },
+  stop() { post("build/stop"); },
+  open(el) { post("open", {what: el.dataset.what}); },
+  tp() {
+    const r = findRow("texture_pack");
+    if (r) setValue(r.key, isOn(val(r)) ? "off" : "on");
+  },
+  savedir() {
+    const r = allRows().find(x => x.kind === "path" && x.screen === "mods");
+    if (!r) return;
+    const v = $("#m-dir").value.trim();
+    dirty.dir = false;
+    setValue(r.key, v === "" ? null : v);
+  },
+  row(el) {
+    if (S.settings.locked) return flash(LOCKED);
+    const r = findRow(el.dataset.key);
+    if (!r) return;
+    if (r.kind === "key") { binding = r.key; render(); }
+    else stepRow(r.key, 1);
+  },
+  step(el) {
+    const row = el.closest(".set");
+    select(row);
+    if (S.settings.locked) return flash(LOCKED);
+    stepRow(row.dataset.key, +el.dataset.d);
+  },
+  async resettab() {
+    if (S.settings.locked) return flash(LOCKED);
+    const t = curTab();
+    const j = t && await post("settings/defaults", {tab: t.id});
+    if (j && j.settings) { S.settings = j.settings; render(); flash(`${t.title} settings are back to their defaults.`); }
+  },
+  tab(el) { switchTab(+el.dataset.d); },
+  tabto(el) { tab = +el.dataset.i; sel.settings = 0; binding = null; render(); applySel(true); },
+  back() { act("back"); },
+  default() { act("default"); },
+};
+function activate(el) {
+  if (!S) return;
+  const a = el.dataset.act;
+  if (a && ACT[a]) ACT[a](el);
+}
+// Pad, keyboard and mouse all end up here.
+function act(a) {
+  if (!S) return;
+  if (binding) { if (a === "back") { binding = null; render(); } return; }
+  if (a === "up" || a === "down") return move(a === "up" ? -1 : 1);
+  if (a === "back") { if (screen !== "title") show("title"); return; }
+  const cur = navItems()[sel[screen]];
+  if (a === "select") return cur && activate(cur);
+  if (screen === "settings") {
+    if (a === "left" || a === "right") { if (cur && cur.dataset.key) { if (S.settings.locked) return flash(LOCKED); stepRow(cur.dataset.key, a === "left" ? -1 : 1); } return; }
+    if (a === "default") { if (S.settings.locked) return flash(LOCKED); return resetRow(selRow()); }
+    if (a === "tabPrev" || a === "tabNext") return switchTab(a === "tabPrev" ? -1 : 1);
+    return;
+  }
+  if (screen === "mods" && (a === "left" || a === "right") && cur && cur.dataset.act === "tp") return activate(cur);
+  if (a === "left" || a === "right") return move(a === "left" ? -1 : 1);
+}
+
+const KEYS = {ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right", Enter: "select", Escape: "back",
+              Delete: "default", PageUp: "tabPrev", PageDown: "tabNext", q: "tabPrev", Q: "tabPrev", e: "tabNext", E: "tabNext"};
+addEventListener("keydown", e => {
+  if (!S) return;
+  if (binding) {                       // waiting for a key for a KEYBOARD row (before the modifier check: Ctrl and Alt bind)
+    e.preventDefault();
+    if (e.code === "Escape") { binding = null; render(); return; }
+    const name = S.catalog.key_names?.[e.code];
+    if (!name) { flash(`The game can't use ${e.code || e.key}. Try another key, or Esc to cancel.`, true); return; }
+    const k = binding; binding = null;
+    setValue(k, name);
+    return;
+  }
+  if (e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target.tagName === "INPUT") {
+    if (e.key === "Enter") { e.preventDefault(); activate(e.target); }
+    else if (e.key === "Escape") { e.preventDefault(); e.target.blur(); act("back"); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") { e.preventDefault(); act(e.key === "ArrowUp" ? "up" : "down"); }
+    return;
+  }
+  const a = e.key === "Backspace" ? (screen === "settings" ? "default" : "back") : KEYS[e.key];
+  if (!a) return;
+  e.preventDefault();
+  act(a);
+});
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-act]");
+  if (!el || el.tagName === "INPUT") return;
+  e.preventDefault();
+  if (el.matches("[data-nav]")) select(el);
+  activate(el);
+});
+document.addEventListener("mouseover", e => {      // hovering a menu item or a setting selects it, as on a console
+  const el = e.target.closest(".mi,.set");
+  if (el && !binding && navItems().includes(el)) select(el, document.activeElement?.tagName !== "INPUT");
+});
+document.addEventListener("focusin", e => {
+  const i = navItems().indexOf(e.target);
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; render(); }
+});
+$("#s-path").addEventListener("input", () => dirty.path = true);
+$("#m-dir").addEventListener("input", () => dirty.dir = true);
+
+// ---------------------------------------------------------------- gamepad (standard mapping)
+const PAD = {up: [12], down: [13], left: [14], right: [15], select: [0], back: [1], default: [3], tabPrev: [4], tabNext: [5]};
+const REPEATS = new Set(["up", "down", "left", "right"]);
+const held = {};
+function padLoop(now) {
+  for (const gp of navigator.getGamepads ? navigator.getGamepads() : []) {
+    if (!gp) continue;      // read with the standard layout's indices; a pad without that mapping gets a best effort
+    const ax = gp.axes || [];
+    const stick = {up: ax[1] < -0.5, down: ax[1] > 0.5, left: ax[0] < -0.5, right: ax[0] > 0.5};
+    for (const [a, buttons] of Object.entries(PAD)) {
+      const on = buttons.some(b => gp.buttons[b]?.pressed) || !!stick[a], k = gp.index + a, h = held[k];
+      if (on && !h) { held[k] = now + 400; act(a); }
+      else if (on && REPEATS.has(a) && now >= h) { held[k] = now + 110; act(a); }
+      else if (!on) delete held[k];
+    }
+  }
+  requestAnimationFrame(padLoop);
+}
+requestAnimationFrame(padLoop);
+
+// ---------------------------------------------------------------- start
+function fit() { $("#frame").style.transform = `translate(-50%,-50%) scale(${Math.min(innerWidth / 1280, innerHeight / 720)})`; }
+addEventListener("resize", fit); fit();
+(async () => {
+  const [s, sub] = location.hash.slice(1).split("/");
+  screen = SCREENS.includes(s) ? s : "title";
+  $("#" + screen).classList.add("on");
+  render();
+  await poll();
+  if (sub) { const i = tabs().findIndex(t => t.id === sub); if (i >= 0) tab = i; }
+  show(screen);
+})();
+</script>
+</body>
+</html>
