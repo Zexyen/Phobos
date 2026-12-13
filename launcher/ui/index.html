@@ -517,8 +517,8 @@ function renderTitle() {
     $("#t-big").classList.toggle("long", big.length > 10);
   }
   setHTML($("#t-big"), big);
-  const asp = findRow("aspect"), fs = findRow("fullscreen");
-  setText($("#t-note"), [res && vlabel(res), asp && vlabel(asp), fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed")].filter(Boolean).join(" · "));
+  const asp = findRow("aspect"), fs = findRow("fullscreen"), hdr = findRow("hdr");
+  setText($("#t-note"), [res && vlabel(res), asp && vlabel(asp), fs && (isOn(val(fs)) ? "Fullscreen" : "Windowed"), hdr && isOn(val(hdr)) && "HDR"].filter(Boolean).join(" · "));
 }
 
 function buildActions(b, d) {     // [label, from, primary] for SETUP and BUILD

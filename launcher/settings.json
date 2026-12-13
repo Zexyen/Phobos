@@ -156,6 +156,43 @@
      ],
      "default": "on",
      "help": "Shows the pictures at an even pace, so motion stays smooth."
+    },
+    {
+     "key": "hdr",
+     "label": "HDR output",
+     "kind": "choice",
+     "values": [
+      "off",
+      "on"
+     ],
+     "labels": [
+      "Off",
+      "On"
+     ],
+     "default": "off",
+     "help": "Outputs HDR10 (PQ / Rec.2020) or scRGB where the display supports it, expanding bright highlights while keeping menus at paper white. Falls back to SDR on SDR displays."
+    },
+    {
+     "key": "hdr_peak_nits",
+     "label": "HDR peak brightness",
+     "kind": "slider",
+     "min": 400,
+     "max": 2000,
+     "step": 100,
+     "default": "1000",
+     "unit": " nits",
+     "help": "Peak display luminance in nits for HDR highlight expansion and HDR10 metadata. Match your monitor or TV's peak HDR brightness."
+    },
+    {
+     "key": "hdr_paper_white",
+     "label": "HDR paper white",
+     "kind": "slider",
+     "min": 100,
+     "max": 400,
+     "step": 25,
+     "default": "200",
+     "unit": " nits",
+     "help": "Reference SDR white and UI brightness in nits when HDR is active. 200 nits is the BT.2408 standard; raise it for bright rooms or lower it for dark rooms."
     }
    ]
   },
