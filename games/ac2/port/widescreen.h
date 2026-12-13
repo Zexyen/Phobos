@@ -10,6 +10,10 @@ namespace ac2 {
 
 void RegisterWidescreenOverrides();
 
+/* Re-applies AC2's HUD corner/centered anchor configuration after hud_layout
+   changes live in-game. */
+void ApplyHudLayout();
+
 /* Called once per displayed frame (from the VSync swap hook) to keep 3D
    projection synced with live aspect changes / window resizes and to process
    the F10 HUD editor input. */
