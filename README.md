@@ -86,7 +86,10 @@ The project's codename is **Phobos**, mission 02 of the **Nest Program**, which
 aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
 
 - Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at
-  1024, 512, 256 and 64 px). `assets/icon.png` is the 256 px version.
+  1024, 512, 256 and 64 px), used as the project's emblem.
+- App icon: [`docs/brand/icon/`](docs/brand/icon/) (SVG, PNG from 16 to
+  1024 px, `.ico`, and the frame-only mark). `assets/icon.png` and
+  `assets/icon.ico` are copies for the launcher and shortcuts.
 - Launcher mockup for the Affogato Launcher, themed to the game's UI: open
   [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html)
   in a browser. **Temporary:** a design mockup, not a shipped launcher.
