@@ -42,4 +42,5 @@ ps2_add_port(ac2
     TRANSLATED ${CMAKE_CURRENT_LIST_DIR}/../src/lifted
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
-            ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp)
+            ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp)

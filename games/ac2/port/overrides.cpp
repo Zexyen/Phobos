@@ -13,6 +13,7 @@
 
 #include "controls.h"
 #include "cutscene_skip.h"
+#include "widescreen.h"
 
 #include "ps2host/host.h"
 #include "ps2host/iop_vm.h"
@@ -35,4 +36,5 @@ void RegisterGameOverrides() {
 
     ac2::RegisterControlOverrides();
     ac2::RegisterCutsceneSkipOverrides();
+    ac2::RegisterWidescreenOverrides();
 }

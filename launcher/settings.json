@@ -35,16 +35,52 @@
      "kind": "choice",
      "values": [
       "4:3",
+      "16:10",
       "16:9",
+      "21:9",
+      "32:9",
       "auto"
      ],
      "labels": [
       "4:3",
-      "16:9 (stretched)",
-      "Fill the window"
+      "16:10",
+      "16:9",
+      "21:9",
+      "32:9",
+      "Auto (fill window)"
      ],
      "default": "4:3",
-     "help": "The picture's shape. AC2 is a 4:3 game, so 16:9 and Fill stretch it."
+     "help": "Arbitrary aspect ratio scaling (Hor+ for widescreen, Vert+ for narrower ratios) with aspect-corrected HUD and menus. Custom W:H also works in pc_settings.ini."
+    },
+    {
+     "key": "hud_layout",
+     "label": "HUD layout",
+     "kind": "choice",
+     "values": [
+      "corners",
+      "centered"
+     ],
+     "labels": [
+      "Corners",
+      "Centered (4:3)"
+     ],
+     "default": "corners",
+     "help": "Corners pushes outer in-game HUD elements (AP, Energy, Radar, Weapon, Heat) to the screen corners; Centered keeps them in the 4:3 safe area. Press F10 in-game to customize individual elements."
+    },
+    {
+     "key": "menu_layout",
+     "label": "Menu layout",
+     "kind": "choice",
+     "values": [
+      "extended",
+      "centered"
+     ],
+     "labels": [
+      "Extended",
+      "Centered (4:3)"
+     ],
+     "default": "extended",
+     "help": "Extended stretches menu header/footer bars across the full width and anchors Garage and Assembly panels to the screen edges; Centered keeps menu panels in the 4:3 safe area."
     },
     {
      "key": "fullscreen",
