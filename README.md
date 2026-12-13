@@ -47,9 +47,10 @@ build output are generated from your disc and are never committed.
 - Python 3.10+
 - clang (Linux) or Visual Studio 2022 with C++ (Windows), plus CMake and Ninja
 - A GPU with Vulkan 1.1 or later, and a CPU with AVX2
-- Your own disc image of Armored Core 2 (USA), SLUS-200.14, as an `.iso`.
-  A CHD has to be converted first, for example with
-  `chdman extractdvd -i "Armored Core 2 (USA).chd" -o "Armored Core 2 (USA).iso"`.
+- Your own disc image of Armored Core 2 (USA), SLUS-200.14, as an `.iso` or
+  a `.chd`. The port reads a CHD directly; the Python tools build libchdr with
+  CMake the first time they open one (or set `PS2_LIBCHDR` to a libchdr you
+  already have).
 
 ## Building
 
@@ -61,7 +62,9 @@ cd ac2recomp
 ```
 
 Put your disc image at the repository root as `Armored Core 2 (USA).iso`
-(the path is set in `games/ac2/game.json`), then run the pipeline:
+(the path is set in `games/ac2/game.json`; point it at your `.chd` instead if
+that's what you have, and use that name in the commands below), then run the
+pipeline:
 
 ```sh
 python engine/tools/isotool.py extract "Armored Core 2 (USA).iso" SLUS_200.14 -o games/ac2/extracted/

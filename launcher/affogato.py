@@ -33,6 +33,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "engine"))
 
+from ps2decomp.chd import ChdError  # noqa: E402
 from ps2decomp.discimage import open_image  # noqa: E402
 from ps2decomp.iso9660 import Iso9660  # noqa: E402  (the engine's own ISO reader)
 
@@ -157,7 +158,7 @@ def validate(catalog: dict, key, value) -> None:
 def check_disc(path, executable: str, expected_sha256: str = None) -> dict:
     """The disc object for `path` (uncached): its boot executable (and optional SHA-256) compared with the game's."""
     info = {"path": path, "status": "missing", "size": None, "boot": None, "region": None, "sha256": None,
-            "message": "Choose your disc image (.iso, or a .cue with its .bin)."}
+            "message": "Choose your disc image (.iso, .chd, or a .cue with its .bin)."}
     if not path:
         info["path"] = None
         return info
@@ -192,9 +193,10 @@ def check_disc(path, executable: str, expected_sha256: str = None) -> dict:
                     return dict(info, status="bad_hash",
                                 message="This %s image's checksum doesn't match (bad dump or unsupported revision; "
                                         "got %s...)." % (boot, digest[:12]))
+    except ChdError as e:   # (libchdr missing and not buildable, or a CHD of a form not read)
+        return dict(info, status="unreadable", message="This CHD can't be read: %s" % e)
     except Exception:  # anything the reader raises on a file that isn't a disc image
-        hint = " A CHD has to be converted to .iso first (chdman extractdvd)." if path.lower().endswith(".chd") else ""
-        return dict(info, status="unreadable", message="This file isn't a disc image the launcher can read." + hint)
+        return dict(info, status="unreadable", message="This file isn't a disc image the launcher can read.")
     return dict(info, status="verified", message="Verified: %s%s." % (boot, " (%s)" % info["region"] if info["region"] else ""))
 
 
@@ -285,15 +287,15 @@ def pick_file(title: str):
                   "$o = New-Object System.Windows.Forms.Form -Property @{TopMost=$true};"
                   "$d = New-Object System.Windows.Forms.OpenFileDialog;"
                   "$d.Title = '%s';"
-                  "$d.Filter = 'Disc images (*.iso;*.bin;*.cue)|*.iso;*.bin;*.cue|All files (*.*)|*.*';"
+                  "$d.Filter = 'Disc images (*.iso;*.chd;*.bin;*.cue)|*.iso;*.chd;*.bin;*.cue|All files (*.*)|*.*';"
                   "if ($d.ShowDialog($o) -eq 'OK') { [Console]::OutputEncoding = [Text.Encoding]::UTF8;"
                   " [Console]::Out.Write($d.FileName) }" % title.replace("'", "''"))
         commands = [["powershell", "-NoProfile", "-STA", "-Command", script]]
         extra = {"creationflags": subprocess.CREATE_NO_WINDOW}
     else:
         commands = [["zenity", "--file-selection", "--title=" + title,
-                     "--file-filter=Disc images | *.iso *.ISO *.bin *.BIN *.cue *.CUE"],
-                    ["kdialog", "--getopenfilename", os.path.expanduser("~"), "*.iso *.bin *.cue|Disc images",
+                     "--file-filter=Disc images | *.iso *.ISO *.chd *.CHD *.bin *.BIN *.cue *.CUE"],
+                    ["kdialog", "--getopenfilename", os.path.expanduser("~"), "*.iso *.chd *.bin *.cue|Disc images",
                      "--title", title]]
         extra = {}
     for command in commands:
@@ -505,9 +507,10 @@ class Launcher:
             if self.game_running:
                 raise ApiError(409, "Close the game before changing its disc.")
             self.chosen = path
-            disc = self.disc()
-            if disc["status"] == "verified":
-                self._store({"disc": path})
+            self.disc_cache.clear()     # (a pick checks again: a CHD's libchdr may be buildable now)
+        disc = self.disc()              # (not under the lock: a first CHD builds libchdr, which takes a while)
+        if disc["status"] == "verified":
+            self._store({"disc": path})
         return {"disc": disc}
 
     def _store(self, changes: dict) -> dict:
