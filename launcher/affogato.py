@@ -709,8 +709,11 @@ class Launcher:
             else:
                 flags = {"start_new_session": True}
             # No arguments: the game's own player start (main.cpp PlayArguments) reads pc_settings.ini.
-            self.game_proc = subprocess.Popen([self.exe], cwd=os.path.dirname(self.exe), stdin=subprocess.DEVNULL,
-                                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **flags)
+            # PS2HOST_NO_LAUNCHER=1 skips ac2's built-in Affogato window since the user already launched from here.
+            env = dict(os.environ, PS2HOST_NO_LAUNCHER="1")
+            self.game_proc = subprocess.Popen([self.exe], cwd=os.path.dirname(self.exe), env=env,
+                                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                              stderr=subprocess.DEVNULL, **flags)
             write_pid(self.game_pid, self.game_proc.pid)
         return {"ok": True}
 

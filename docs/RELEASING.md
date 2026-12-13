@@ -101,7 +101,9 @@ Output: `games/ac2/build/release/AC2-PC-<version>-linux-x64.tar.gz`
 
 ## Using Affogato with a release build
 
-Players can run `ac2(.exe)` directly—it prompts for the disc on first launch and exposes all settings via `F9`. For players who also want the Affogato frontend for disc setup, settings, and texture pack management without the developer build pipeline:
+Launching `ac2(.exe)` directly opens the built-in Affogato launcher right inside the game's native window (disc setup with SHA-256 verification, HD/custom texture mods, and all settings) and transitions straight into the game in the same window on **SORTIE** (pass `--no-launcher` to skip straight to the game).
+
+For developers who also want the browser-based build pipeline frontend:
 
 ```sh
 python launcher/affogato.py --release --exe /path/to/ac2

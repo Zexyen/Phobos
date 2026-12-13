@@ -158,16 +158,43 @@ def gen_fonts(fonts_dir: str) -> str:
     return "\n".join(lines)
 
 
+def gen_art(icon_path: str, patch_path: str) -> str:
+    specs = [
+        (icon_path, "kArtIconPng"),
+        (patch_path, "kArtPatchPng"),
+    ]
+    lines = [
+        "// Generated from Phobos brand PNG assets by gen_settings_assets.py. Do not edit.",
+        "",
+    ]
+    for path, symbol in specs:
+        with open(path, "rb") as f:
+            blob = f.read()
+        lines.append(f"static constexpr unsigned char {symbol}[] = {{")
+        for i in range(0, len(blob), 20):
+            chunk = blob[i : i + 20]
+            lines.append("    " + ",".join(f"0x{b:02x}" for b in chunk) + ",")
+        lines.append("};")
+        lines.append(f"static constexpr int {symbol}Size = {len(blob)};")
+        lines.append("")
+    return "\n".join(lines)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Generate AC2 settings panel C++ headers.")
+    parser = argparse.ArgumentParser(description="Generate AC2 settings panel and launcher C++ headers.")
     parser.add_argument("--catalog", required=True, help="Path to launcher/settings.json")
     parser.add_argument("--fonts", required=True, help="Directory with Orbitron/Rajdhani TTF files")
     parser.add_argument("--out-catalog", required=True, help="Output path for settings_catalog.inc")
     parser.add_argument("--out-fonts", required=True, help="Output path for settings_fonts.inc")
+    parser.add_argument("--art-icon", default=None, help="Path to assets/icon.png")
+    parser.add_argument("--art-patch", default=None, help="Path to nest-program-phobos-patch-256.png")
+    parser.add_argument("--out-art", default=None, help="Output path for launcher_art.inc")
     args = parser.parse_args()
 
     write_if_changed(args.out_catalog, gen_catalog(args.catalog))
     write_if_changed(args.out_fonts, gen_fonts(args.fonts))
+    if args.out_art and args.art_icon and args.art_patch:
+        write_if_changed(args.out_art, gen_art(args.art_icon, args.art_patch))
 
 
 if __name__ == "__main__":

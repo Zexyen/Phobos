@@ -310,7 +310,7 @@ class Server(unittest.TestCase):
             handle.write(textwrap.dedent("""\
                 #!%s
                 import json, os, sys, time
-                json.dump({"argv": sys.argv[1:], "cwd": os.getcwd()}, open(%r, "w"))
+                json.dump({"argv": sys.argv[1:], "cwd": os.getcwd(), "no_launcher": os.environ.get("PS2HOST_NO_LAUNCHER")}, open(%r, "w"))
                 time.sleep(1.5)
                 """ % (sys.executable, record)))
         os.chmod(exe, 0o755)
@@ -332,6 +332,7 @@ class Server(unittest.TestCase):
         with open(record) as handle:
             seen = json.load(handle)
         self.assertEqual(seen["argv"], [])
+        self.assertEqual(seen["no_launcher"], "1")
         self.assertEqual(os.path.realpath(seen["cwd"]), os.path.realpath(os.path.dirname(exe)))
         self.launcher.game_proc.wait(10)
         self.assertFalse(json.loads(self.request("GET", "/api/state")[1])["game_running"])

@@ -84,9 +84,14 @@ that come out the same on every machine.
 
 ### Affogato Launcher
 
-The launcher does the same steps from one window: it checks your disc (including its `SLUS_200.14` SHA-256), runs
-the pipeline (it stops and resumes at any step), edits the port's settings and
-starts the game. With `--release --exe <path>`, it runs as a settings and disc-setup frontend for a prebuilt release binary.
+Launching `ac2` directly opens the built-in Affogato launcher right inside the
+game's own window (disc setup with `SLUS_200.14` SHA-256 verification, built-in
+HD texture pack & custom pack management, and every setting in `pc_settings.ini`),
+then starts the game in that same window on **SORTIE** (`--no-launcher` skips
+straight to the game).
+
+For building the port from source in a GUI, `launcher/affogato.py` runs the
+build pipeline (stop and resume at any step), edits settings and launches the game:
 
 ```sh
 python launcher/affogato.py

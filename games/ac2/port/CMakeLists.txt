@@ -36,28 +36,36 @@ endif()
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../engine/host ${CMAKE_BINARY_DIR}/ps2host)
 
-# Generate the in-game settings panel's catalog (directly from Affogato's
-# launcher/settings.json) and embedded OFL fonts (Orbitron & Rajdhani).
+# Generate the in-game settings panel & native Affogato launcher assets
+# (directly from launcher/settings.json, embedded OFL fonts, and Phobos art).
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(AC2_SETTINGS_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(AC2_SETTINGS_CATALOG_INC ${AC2_SETTINGS_GEN_DIR}/settings_catalog.inc)
 set(AC2_SETTINGS_FONTS_INC ${AC2_SETTINGS_GEN_DIR}/settings_fonts.inc)
+set(AC2_LAUNCHER_ART_INC ${AC2_SETTINGS_GEN_DIR}/launcher_art.inc)
 set(AC2_SETTINGS_JSON ${CMAKE_CURRENT_LIST_DIR}/../../../launcher/settings.json)
 set(AC2_SETTINGS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts)
+set(AC2_ART_ICON ${CMAKE_CURRENT_LIST_DIR}/../../../assets/icon.png)
+set(AC2_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-phobos-patch-256.png)
 add_custom_command(
-    OUTPUT ${AC2_SETTINGS_CATALOG_INC} ${AC2_SETTINGS_FONTS_INC}
+    OUTPUT ${AC2_SETTINGS_CATALOG_INC} ${AC2_SETTINGS_FONTS_INC} ${AC2_LAUNCHER_ART_INC}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py
             --catalog ${AC2_SETTINGS_JSON}
             --fonts ${AC2_SETTINGS_FONTS_DIR}
             --out-catalog ${AC2_SETTINGS_CATALOG_INC}
             --out-fonts ${AC2_SETTINGS_FONTS_INC}
+            --art-icon ${AC2_ART_ICON}
+            --art-patch ${AC2_ART_PATCH}
+            --out-art ${AC2_LAUNCHER_ART_INC}
     DEPENDS ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py
             ${AC2_SETTINGS_JSON}
             ${AC2_SETTINGS_FONTS_DIR}/orbitron-700.ttf
             ${AC2_SETTINGS_FONTS_DIR}/orbitron-900.ttf
             ${AC2_SETTINGS_FONTS_DIR}/rajdhani-600.ttf
             ${AC2_SETTINGS_FONTS_DIR}/rajdhani-700.ttf
-    COMMENT "Generating AC2 settings panel catalog and fonts from Affogato")
+            ${AC2_ART_ICON}
+            ${AC2_ART_PATCH}
+    COMMENT "Generating AC2 Affogato launcher and settings panel assets")
 
 ps2_add_port(ac2
     GAME ${CMAKE_CURRENT_LIST_DIR}/..
@@ -67,6 +75,7 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
             ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
             ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
             ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
             ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
             ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp
@@ -76,5 +85,6 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/sound/syn.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/seq.cpp
             ${AC2_SETTINGS_CATALOG_INC}
-            ${AC2_SETTINGS_FONTS_INC})
+            ${AC2_SETTINGS_FONTS_INC}
+            ${AC2_LAUNCHER_ART_INC})
 target_include_directories(ac2 PRIVATE ${AC2_SETTINGS_GEN_DIR})
