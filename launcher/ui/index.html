@@ -771,7 +771,9 @@ async function checkDisc(path) {
 const ACT = {
   async play() {
     if (!S.ready) return flash(nextStep().text, nextStep().bad);
-    if (await post("play")) flash("Starting the game.");
+    if (!(await post("play"))) return;
+    flash("Starting the game.");
+    await ACT.exit();     // the game runs in its own session, so closing the launcher leaves it running
   },
   assembly() { show(S.build.running ? "build" : "setup"); },
   go(el) { show(el.dataset.to); },
@@ -924,6 +926,23 @@ function padLoop(now) {
   requestAnimationFrame(padLoop);
 }
 requestAnimationFrame(padLoop);
+
+// ---------------------------------------------------------------- tunnel: the rings fly outward from the vanishing point
+if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+  const rings = [...document.querySelectorAll(".tunnel polygon")];
+  const SECONDS_PER_RING = 1.8;
+  // ring d (fractional depth) matches the static markup at whole d: half-width 43.3*1.32^d, stroke 1+.35d, opacity .7-.045d
+  (function fly(now) {
+    const p = now / 1000 / SECONDS_PER_RING % 1;
+    rings.forEach((el, i) => {
+      const d = i + p, s = 1.32 ** d, x = 43.3 * s, y = 20 * s;
+      el.setAttribute("points", `${860 + x},${330 + y} 860,${330 + 2 * y} ${860 - x},${330 + y} ${860 - x},${330 - y} 860,${330 - 2 * y} ${860 + x},${330 - y}`);
+      el.setAttribute("stroke-width", 1 + 0.35 * d);
+      el.setAttribute("opacity", Math.max(0, 0.7 - 0.045 * d) * Math.min(d, 1));   // the newest ring fades in at the centre
+    });
+    requestAnimationFrame(fly);
+  })(performance.now());
+}
 
 // ---------------------------------------------------------------- start
 function fit() { $("#frame").style.transform = `translate(-50%,-50%) scale(${Math.min(innerWidth / 1280, innerHeight / 720)})`; }
