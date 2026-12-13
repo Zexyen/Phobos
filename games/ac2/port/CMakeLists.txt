@@ -38,6 +38,7 @@ add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../engine/host ${CMAKE_BINARY_D
 
 # Generate the in-game settings panel's catalog (directly from Affogato's
 # launcher/settings.json) and embedded OFL fonts (Orbitron & Rajdhani).
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
 set(AC2_SETTINGS_GEN_DIR ${CMAKE_CURRENT_BINARY_DIR}/generated)
 set(AC2_SETTINGS_CATALOG_INC ${AC2_SETTINGS_GEN_DIR}/settings_catalog.inc)
 set(AC2_SETTINGS_FONTS_INC ${AC2_SETTINGS_GEN_DIR}/settings_fonts.inc)
@@ -65,6 +66,7 @@ ps2_add_port(ac2
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
             ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
             ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
             ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
             ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp

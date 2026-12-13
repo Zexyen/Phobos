@@ -916,6 +916,9 @@ void ApplySettingValue(const CatalogRow& r, const std::string& v) {
         ps2host::SetWindowHdrPeakNits(std::atoi(v.c_str()));
     } else if (k == "hdr_paper_white") {
         ps2host::SetWindowHdrPaperWhite(std::atoi(v.c_str()));
+    } else if (k == "frame_rate") {
+        ps2host::SetSetting("frame_rate", v);
+        ps2host::SetWindowKeepRefresh(v == "144" || v == "display" || v == "unlocked");
     } else if (k == "frame_pacing") {
         ps2host::SetSettingOn("frame_pacing", IsOnValue(v));
     } else if (k == "antialiasing") {

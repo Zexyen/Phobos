@@ -95,3 +95,40 @@ enters through `F_00138AB8(player, buttons)`.
   `ps2host::prompt_art` + `texture_pack::SetOverride`) and updates the 14 Key
   Assign strings for PlayStation, Xbox, Nintendo Switch, and live-rebindable
   Keyboard keycaps, with automatic input-device detection (`button_prompts=auto`).
+
+## High frame rate
+
+AC2 runs a fixed 60 Hz (59.94 Hz NTSC) simulation in its mission/Arena/replay
+loop (`F_00108338`), waiting for one VBlank (`F_0010A8B8` -> `F_00281BA0(0)`)
+per iteration (`games/ac2/port/high_fps.cpp`).
+
+- `gp+0xFFFFB214` (freeze-step counter) sets `s6 = 0` inside `F_00108338` and
+  bypasses every simulation step (AC input/physics `F_00138AB8`, targeting
+  `F_0015A198`, visibility `F_0012C388`, effects `F_00124BB8`, stage objects
+  `F_0015A778`, enemies/AI `F_001A7CC0`, particles `F_001A1A88`, projectiles
+  `F_00187A40`, collision `F_0014F260`, mission hook `F_0015B198`, event VM
+  `F_001A82A0`, and the step/replay counters). Holding it at `1` on non-step
+  pictures (while skipping `F_00277438`/`F_00101F10`/`F_00108C88`/sound ticks,
+  passing `a0 = 1` to `F_0012B600` so enemies/ACs/shadows still draw, and
+  preserving fade, HUD slot `0x003C2AA0`, and message box `0x003E8C80` timers)
+  keeps simulation speed at exact 60 Hz at 120, 144, display, and unlocked FPS.
+- Camera: `F_00154630` -> `F_00157428` builds the orthonormal View matrix at
+  `0x002B5A00` (`V[3,:3] = -(eye @ R)`), its inverse rotation at `0x002B5A80`
+  (`R^T`), and the View-Projection matrix at `0x002B5C00` (`VP = V @ P`, with
+  `P` at `0x002B5880`), copied to `0x002B5D80` for terrain (`F_0012CA78`),
+  dynamic objects (`F_0012DEF0`), and enemies (`F_0012E668`). Interpolating the
+  extracted world eye position and orthonormal rotation, then rebuilding
+  `V`, `R^T`, and `V @ P`, keeps camera motion perspective-exact and honors
+  arbitrary aspect ratio projections in `0x002B5880`.
+- World transforms: ACs (`0x002C2B00`), AC parts (`0x002CE400`), dynamic scene
+  objects (`*(gp+0xFFFFB2C0)`), and enemies (`*(gp+0xFFFFB2C8)`) all use
+  `0x180`-byte structs with position at `+0x10`, root 4x4 matrix at `+0x40`,
+  and a bone array (`*(obj+0xA0)`, count `*(u16*)(obj+0x04)`, stride `0x100`)
+  whose current 4x4 matrix sits at `bone+0x40`. Active particles and
+  projectiles live in `0x003C1780` (count `*(gp+0xFFFFB354)`) with world
+  positions at `+0x80` and `+0x60`.
+- Deferring the terrain VIF1 kick (`F_0010E1B0` at `0x001084A8`) and dynamic
+  object build (`F_0012B5D0` at `0x00108ADC`) until `F_0012B600` ensures
+  collision (`F_0014F260`) always reads canonical RAM, every 3D pass uses the
+  same interpolation factor `t`, and canonical RAM is restored right after
+  `F_0012B600` before the event VM runs.

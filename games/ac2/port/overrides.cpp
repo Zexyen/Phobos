@@ -15,6 +15,7 @@
 
 #include "controls.h"
 #include "cutscene_skip.h"
+#include "high_fps.h"
 #include "prompts.h"
 #include "settings_panel.h"
 #include "widescreen.h"
@@ -54,6 +55,7 @@ void RegisterGameOverrides() {
     ac2::RegisterControlOverrides();
     ac2::RegisterPromptOverrides();
     ac2::RegisterCutsceneSkipOverrides();
+    ac2::RegisterHighFpsOverrides();
     ac2::RegisterWidescreenOverrides();
     ac2::RegisterSettingsPanel();
 }

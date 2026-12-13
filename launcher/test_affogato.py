@@ -99,6 +99,9 @@ class Validation(unittest.TestCase):
     def test_rules(self):
         ok = affogato.validate
         ok(self.catalog, "resolution", "2x")
+        for rate in ("60", "120", "144", "display", "unlocked"):
+            ok(self.catalog, "frame_rate", rate)
+        self.bad("frame_rate", "999")
         ok(self.catalog, "master_volume", "35")
         ok(self.catalog, "mouse_look", "on")
         ok(self.catalog, "mouse_sensitivity", "120")
