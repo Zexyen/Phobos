@@ -24,9 +24,8 @@ What you need
 * A 64-bit CPU with AVX2 (an SSE4.1 fallback binary, ac2-sse4, is included
   and started automatically on older CPUs)
 * A GPU with Vulkan 1.1 or later
-* Your own disc image of Armored Core 2 (USA), SLUS_200.14 (.iso, or .cue/.bin)
-  A .chd image must be converted first, e.g.:
-    chdman extractdvd -i "Armored Core 2 (USA).chd" -o "Armored Core 2 (USA).iso"
+* Your own disc image of Armored Core 2 (USA), SLUS_200.14 (.iso, .chd,
+  or .cue/.bin)
 
 
 Getting started
