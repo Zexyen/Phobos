@@ -1,17 +1,118 @@
-<p align="center"><img src="docs/brand/patch/nest-program-phobos-patch-512.png" width="320" alt="Phobos, Nest Program mission patch"></p>
+<p align="center"><img src="docs/brand/patch/nest-program-phobos-patch-512.png" width="280" alt="Phobos, Nest Program mission patch"></p>
 
-# Phobos (AC2Recomp)
+# AC2Recomp (Phobos)
 
-A static recompilation of *Armored Core 2* (PlayStation 2) for PC. Codename **Phobos**, mission 02 of the **Nest Program**, which aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
+A native PC port of *Armored Core 2* (PS2, NTSC-U, SLUS-200.14), built by
+static recompilation. The game's MIPS code is lifted to C++, checked against
+the original machine code, and compiled into a native executable that runs on
+[ps2-port-engine](https://github.com/danielgomesvieira2000/ps2-port-engine)'s
+host. It runs directly on your machine, not in an emulator.
+
+> **No game material here.** This repository holds no game code, assets, disc
+> images or BIOS files. You need your own disc image of the game, and everything
+> taken from it stays on your machine.
+
+## Status
+
+Early bring-up, not playable yet.
+
+- The intro movie and its audio play, and the game reaches the title screen,
+  the main menu and the first mission.
+- 3D missions are very slow for now, since VU1 microcode is still interpreted.
+- Sound runs From Software's own IOP modules (FSIOPSND, MODMIDI, MODHSYN,
+  SDRDRV) in the IOP interpreter.
+
+What the binary has revealed so far is in
+[games/ac2/docs/FINDINGS.md](games/ac2/docs/FINDINGS.md).
+
+## Layout
+
+```
+engine/            ps2-port-engine, a git submodule
+games/ac2/
+  game.json        the executable, disc image path and memory layout
+  config/          function names and per-function settings
+  port/            the port's build, AC2-specific overrides, release files
+  docs/            findings
+```
+
+The game's lifted C++ (`games/ac2/src/`), the extracted executable and all
+build output are generated from your disc and are never committed.
+`.gitignore` keeps them out.
+
+## Requirements
+
+- Linux x86-64 or Windows 10/11 x64
+- Python 3.10+
+- clang (Linux) or Visual Studio 2022 with C++ (Windows), plus CMake and Ninja
+- A GPU with Vulkan 1.1 or later, and a CPU with AVX2
+- Your own disc image of Armored Core 2 (USA), SLUS-200.14, as an `.iso`.
+  A CHD has to be converted first, for example with
+  `chdman extractdvd -i "Armored Core 2 (USA).chd" -o "Armored Core 2 (USA).iso"`.
+
+## Building
+
+Clone with the engine:
+
+```sh
+git clone --recursive https://github.com/Zexyen/ac2recomp.git
+cd ac2recomp
+```
+
+Put your disc image at the repository root as `Armored Core 2 (USA).iso`
+(the path is set in `games/ac2/game.json`), then run the pipeline:
+
+```sh
+python engine/tools/isotool.py extract "Armored Core 2 (USA).iso" SLUS_200.14 -o games/ac2/extracted/
+python engine/tools/analyze.py    --game games/ac2
+python engine/tools/signatures.py --game games/ac2 name
+python engine/tools/derive.py     --game games/ac2 --emit --csv
+python engine/tools/lift.py       --game games/ac2 --structure --emit --csv
+python engine/tools/port.py       --game games/ac2          # build and run
+```
+
+`port.py run -- <options>` passes options to the port itself. Two useful ones
+are `--memcard <dir>` for a memory card folder and `--virtual-time` for runs
+that come out the same on every machine.
+
+> **Engine changes.** Getting AC2 to boot took fixes in the engine (DMA,
+> CD-ROM, file I/O, pad, GS field timing, IOP timers and a Linux build path in
+> `port.py`) that aren't upstream yet. Until they are, the `engine` submodule
+> as pinned won't build this port on its own.
 
 ## Brand
 
-- Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at 1024, 512, 256 and 64 px). `assets/icon.png` is the 256 px version.
-- Launcher mockup (Affogato Launcher, themed to the game's UI): open [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html) in a browser, or see the screenshots below. **Temporary:** a design mockup, not the shipped launcher UI.
+The project's codename is **Phobos**, mission 02 of the **Nest Program**, which
+aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
+
+- Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at
+  1024, 512, 256 and 64 px). `assets/icon.png` is the 256 px version.
+- Launcher mockup for the Affogato Launcher, themed to the game's UI: open
+  [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html)
+  in a browser. **Temporary:** a design mockup, not a shipped launcher.
 
 | Main menu | Build |
 |---|---|
 | ![Main menu](docs/brand/launcher-mockup/screen-title.jpg) | ![Build](docs/brand/launcher-mockup/screen-build.jpg) |
 | ![Disc setup](docs/brand/launcher-mockup/screen-setup.jpg) | ![Settings](docs/brand/launcher-mockup/screen-settings.jpg) |
 
-Fonts used in the mockup (Orbitron, Rajdhani) are under the SIL Open Font License: [`docs/brand/fonts/`](docs/brand/fonts/).
+The mockup's fonts (Orbitron, Rajdhani) are under the SIL Open Font License,
+see [`docs/brand/fonts/`](docs/brand/fonts/).
+
+## Credits
+
+- [ps2-port-engine](https://github.com/danielgomesvieira2000/ps2-port-engine)
+  by Daniel Gomes Vieira (MIT), the toolchain and runtime this port is built on.
+
+## Legal
+
+This is an unofficial fan project, not affiliated with or endorsed by
+FromSoftware or Sony Interactive Entertainment. *Armored Core* is a trademark
+of FromSoftware, Inc. and all other trademarks belong to their owners.
+
+This repository contains original code and documentation only. It
+redistributes no game code or assets and needs the player's own copy of the
+game.
+
+The code and documentation here are licensed under the MIT License, see
+[LICENSE](LICENSE). The `engine` submodule has its own MIT license.
