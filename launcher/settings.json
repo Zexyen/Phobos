@@ -289,7 +289,48 @@
       "On"
      ],
      "default": "off",
-     "help": "With the Modern layout, pushing the right stick up looks down."
+     "help": "With the Modern controller layout, pushing the right stick up looks down."
+    },
+    {
+     "key": "mouse_look",
+     "label": "Mouse camera",
+     "kind": "choice",
+     "values": [
+      "on",
+      "off"
+     ],
+     "labels": [
+      "On",
+      "Off"
+     ],
+     "default": "on",
+     "help": "Native raw mouse camera in missions and the arena: moves AC yaw and pitch directly (not emulated), LMB fires, RMB blade/event, wheel swaps weapon, MMB centers camera. Releases cursor in menus and pause."
+    },
+    {
+     "key": "mouse_sensitivity",
+     "label": "Mouse sensitivity",
+     "kind": "slider",
+     "min": 10,
+     "max": 200,
+     "step": 10,
+     "default": "100",
+     "unit": "%",
+     "help": "Native mouse camera speed (10% to 200%)."
+    },
+    {
+     "key": "invert_mouse_y",
+     "label": "Invert mouse Y",
+     "kind": "choice",
+     "values": [
+      "off",
+      "on"
+     ],
+     "labels": [
+      "Off",
+      "On"
+     ],
+     "default": "off",
+     "help": "With native mouse camera on, moving the mouse up looks down."
     }
    ]
   },
@@ -298,116 +339,207 @@
    "title": "KEYBOARD",
    "rows": [
     {
+     "key": "bind.keyboard.play.up",
+     "label": "Move forward",
+     "kind": "key",
+     "default": "W",
+     "help": "Moves your AC forward in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.down",
+     "label": "Move back",
+     "kind": "key",
+     "default": "S",
+     "help": "Moves your AC backward in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.left",
+     "label": "Strafe left",
+     "kind": "key",
+     "default": "A",
+     "help": "Strafes left in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.right",
+     "label": "Strafe right",
+     "kind": "key",
+     "default": "D",
+     "help": "Strafes right in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.cross",
+     "label": "Boost / jump",
+     "kind": "key",
+     "default": "SPACE",
+     "help": "Jumps and fires boosters in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.l3",
+     "label": "Over boost",
+     "kind": "key",
+     "default": "LEFT SHIFT",
+     "help": "Activates Over Boost in missions and the arena."
+    },
+    {
+     "key": "bind.keyboard.play.square",
+     "label": "Fire weapon (also LMB)",
+     "kind": "key",
+     "default": "F",
+     "help": "Fires the active weapon. Left mouse button also fires when Mouse camera is on."
+    },
+    {
+     "key": "bind.keyboard.play.circle",
+     "label": "Blade / event (also RMB)",
+     "kind": "key",
+     "default": "E",
+     "help": "Swings the laser blade and activates switches/doors. Right mouse button also activates this."
+    },
+    {
+     "key": "bind.keyboard.play.triangle",
+     "label": "Change weapon (also wheel)",
+     "kind": "key",
+     "default": "Q",
+     "help": "Cycles equipped weapons. The mouse wheel also swaps weapons."
+    },
+    {
+     "key": "bind.keyboard.play.l1",
+     "label": "Extension",
+     "kind": "key",
+     "default": "R",
+     "help": "Triggers your AC's equipped Extension part."
+    },
+    {
+     "key": "bind.keyboard.play.r3",
+     "label": "Center camera (also MMB)",
+     "kind": "key",
+     "default": "C",
+     "help": "Resets vertical camera pitch to level. Middle mouse button also centers the camera."
+    },
+    {
+     "key": "bind.keyboard.play.select",
+     "label": "Map",
+     "kind": "key",
+     "default": "M",
+     "help": "Opens and closes the mission map overlay."
+    },
+    {
+     "key": "bind.keyboard.play.start",
+     "label": "Pause (also Esc)",
+     "kind": "key",
+     "default": "ENTER",
+     "help": "Pauses a mission or skips dialogue cutscenes. Esc also pauses and resumes."
+    },
+    {
      "key": "bind.keyboard.game.up",
-     "label": "D-pad up",
+     "label": "Menu up",
      "kind": "key",
      "default": "UP ARROW",
-     "help": "The key that presses the controller's D-pad up. A key bound twice presses both."
+     "help": "Moves up in menus (W also moves up unless rebound)."
     },
     {
      "key": "bind.keyboard.game.down",
-     "label": "D-pad down",
+     "label": "Menu down",
      "kind": "key",
      "default": "DOWN ARROW",
-     "help": "The key that presses the controller's D-pad down. A key bound twice presses both."
+     "help": "Moves down in menus (S also moves down unless rebound)."
     },
     {
      "key": "bind.keyboard.game.left",
-     "label": "D-pad left",
+     "label": "Menu left",
      "kind": "key",
      "default": "LEFT ARROW",
-     "help": "The key that presses the controller's D-pad left. A key bound twice presses both."
+     "help": "Moves left in menus (A also moves left unless rebound)."
     },
     {
      "key": "bind.keyboard.game.right",
-     "label": "D-pad right",
+     "label": "Menu right",
      "kind": "key",
      "default": "RIGHT ARROW",
-     "help": "The key that presses the controller's D-pad right. A key bound twice presses both."
+     "help": "Moves right in menus (D also moves right unless rebound)."
     },
     {
      "key": "bind.keyboard.game.cross",
-     "label": "Cross",
+     "label": "Menu confirm (Cross)",
      "kind": "key",
      "default": "X",
-     "help": "The key that presses the controller's Cross. A key bound twice presses both."
+     "help": "Confirms in menus (Space also confirms unless rebound)."
     },
     {
      "key": "bind.keyboard.game.circle",
-     "label": "Circle",
+     "label": "Menu back (Circle)",
      "kind": "key",
      "default": "C",
-     "help": "The key that presses the controller's Circle. A key bound twice presses both."
+     "help": "Goes back or cancels in menus (Esc also goes back)."
     },
     {
      "key": "bind.keyboard.game.square",
-     "label": "Square",
+     "label": "Menu Square",
      "kind": "key",
      "default": "Z",
-     "help": "The key that presses the controller's Square. A key bound twice presses both."
+     "help": "Presses Square in menus."
     },
     {
      "key": "bind.keyboard.game.triangle",
-     "label": "Triangle",
+     "label": "Menu Triangle",
      "kind": "key",
      "default": "V",
-     "help": "The key that presses the controller's Triangle. A key bound twice presses both."
+     "help": "Presses Triangle in menus."
     },
     {
      "key": "bind.keyboard.game.l1",
-     "label": "L1",
+     "label": "Menu L1",
      "kind": "key",
      "default": "Q",
-     "help": "The key that presses the controller's L1. A key bound twice presses both."
+     "help": "Presses L1 in menus (switches tabs / rotates AC in Garage)."
     },
     {
      "key": "bind.keyboard.game.r1",
-     "label": "R1",
+     "label": "Menu R1",
      "kind": "key",
      "default": "E",
-     "help": "The key that presses the controller's R1. A key bound twice presses both."
+     "help": "Presses R1 in menus (switches tabs / rotates AC in Garage)."
     },
     {
      "key": "bind.keyboard.game.l2",
-     "label": "L2",
+     "label": "Menu L2",
      "kind": "key",
      "default": "1",
-     "help": "The key that presses the controller's L2. A key bound twice presses both."
+     "help": "Presses L2 in menus."
     },
     {
      "key": "bind.keyboard.game.r2",
-     "label": "R2",
+     "label": "Menu R2",
      "kind": "key",
      "default": "3",
-     "help": "The key that presses the controller's R2. A key bound twice presses both."
+     "help": "Presses R2 in menus."
     },
     {
      "key": "bind.keyboard.game.l3",
-     "label": "L3",
+     "label": "Menu L3",
      "kind": "key",
      "default": "NONE",
-     "help": "The key that presses the controller's L3. A key bound twice presses both."
+     "help": "Presses L3 in menus."
     },
     {
      "key": "bind.keyboard.game.r3",
-     "label": "R3",
+     "label": "Menu R3",
      "kind": "key",
      "default": "NONE",
-     "help": "The key that presses the controller's R3. A key bound twice presses both."
+     "help": "Presses R3 in menus."
     },
     {
      "key": "bind.keyboard.game.start",
-     "label": "Start",
+     "label": "Menu Start",
      "kind": "key",
      "default": "ENTER",
-     "help": "The key that presses the controller's Start. A key bound twice presses both."
+     "help": "Presses Start on the title screen and in menus."
     },
     {
      "key": "bind.keyboard.game.select",
-     "label": "Select",
+     "label": "Menu Select",
      "kind": "key",
      "default": "BACKSPACE",
-     "help": "The key that presses the controller's Select. A key bound twice presses both."
+     "help": "Presses Select in menus."
     }
    ]
   },

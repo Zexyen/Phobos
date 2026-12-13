@@ -37,3 +37,34 @@ The port runs its own version of all four (`port/sound`).
 - A/B: `AC2_SOUND_VM=1` runs the original modules; `PS2HOST_SD_LOG=<file>`
   logs every libsd call either way, and `engine/tools/sdlogdiff.py` compares
   two logs.
+
+## Camera and Controls
+
+AC2 separates menu input (`F_001ECF58`, `F_00235D00`, `F_00268EA0`, pause menu
+`F_001030A0`, map overlay `F_00102AC8`) from live AC gameplay input, which
+enters through `F_00138AB8(player, buttons)`.
+
+- AC struct array: `0x002BB8F0 + player * 0x38E0`:
+  - `+0x04` `s32` AP (`<= 0` when destroyed)
+  - `+0x24` `s32` center-camera pitch lockout timer (27 frames from `0x004299C8`)
+  - `+0x30` `f32` vertical look pitch angle in radians (clamped to `[-1.1781, +1.1781]`, i.e. ±67.5°, positive looks up)
+  - `+0x40` `f32` vertical look pitch angular velocity
+  - `+0x64` `f32` AC horizontal yaw angle in radians (increasing turns right; wrapped to `(-pi, +pi]` in `F_00139050`)
+  - `+0xA8` `f32` AC horizontal yaw angular velocity (updated in `F_00140AF8`)
+  - `+0xCE4` `s32` idle animation timer
+  - `+0x730..0x74A` 14 active-high PS2 button masks populated from Key Config (`F_00145180`)
+- Inside `F_00138AB8`, `F_0013E9D0(ac)` runs after `prev_rot` is saved and
+  before `F_00139050` (movement vector `F_00140BB8`, turning `F_00140AF8`,
+  FCS lock-on `F_001396B8`, model matrix) and `F_00154630` (camera update).
+- Camera struct array: `0x002B6080 + player * 0x100` (mode function table at `0x003C9070`):
+  - `+0x00` `u8` camera mode (`0` = 3rd-person `F_00154C00`, `1` = 1st-person `F_001552F8`, `2..4` = scripted/cutscene cameras)
+  - `+0x08` `u32` camera frame count
+  - `+0x10` `vec3` `prev_eye`, `+0x30` `vec3` `prev_target`, `+0x50` `f32` distance, `+0x54` `f32` height offset
+  - `F_00154C00` computes `desired_eye` from `ac->yaw + pi` and `ac->pitch`,
+    runs wall collision raycast `F_0014E4A8`, then lerps `eye` from `prev_eye`
+    by `0.13` (`0x0043DD38`) and `target` from `prev_target` by `0.207` (`0x0043DD3C`).
+- Native mouse camera (`port/controls.cpp`) hooks `F_0013E9D0` to apply raw
+  relative mouse deltas directly to `ac->yaw` and `ac->pitch` without emulating
+  sticks or digital buttons, and rotates `cam->prev_eye` around
+  `prev_target - (0, height_off, 0)` by `(dyaw, dpitch)` in mode 0 so AC2 keeps
+  its translational smoothing and wall raycast with zero angular lag.
