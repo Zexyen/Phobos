@@ -23,10 +23,43 @@
 
 #include "ps2host/host.h"
 #include "ps2host/iop_vm.h"
+#include "ps2host/memory.h"
 #include "ps2host/run.h"
 #include "ps2host/texture_pack.h"
 
+extern void F_0026B320(lifted::Context& c);
+
+namespace {
+
+/* The FMV player's vblank handler (0x0026B350) kicks one GIF chain per field
+   through 0x0026B320; each draws the 640x448 movie frame into a 224-line
+   field. The odd field's sprite samples one source line lower (V 1.5, the even
+   field's 0.5), which a TV cancels by showing that field half a line lower.
+   Shown progressively both fields land on the same lines, so the movie shook a
+   line every field. The odd field's sprite now samples the even field's lines. */
+constexpr u32 kFmvOddFieldReturn = 0x0026B450u;     // the odd field's call
+constexpr u32 kFmvOddSpriteUv = 0x1A4A0u;           // its chain (buffer + 0x40) to the sprite's UV; end UV 0x20 on
+constexpr u32 kFieldLine = 16u << 16;               // one source line in UV's V (1/16 texel)
+
+void FmvFieldKickOverride(lifted::Context& c) {
+    if (u32(c.r[31]) == kFmvOddFieldReturn) {
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        const u32 uv = u32(c.r[4]) + kFmvOddSpriteUv;
+        // Only the packet as the player builds it (V 0x18 to 0x1C18): nothing else is touched.
+        const u32 start = u32(mem.Read(uv, 4)), end = u32(mem.Read(uv + 0x20, 4));
+        if (start >> 16 == 0x18 && end >> 16 == 0x1C18) {
+            mem.Write(uv, start - kFieldLine, 4);
+            mem.Write(uv + 0x20, end - kFieldLine, 4);
+        }
+    }
+    F_0026B320(c);
+}
+
+}  // namespace
+
 void RegisterGameOverrides() {
+    ps2host::Override(0x0026B320u, FmvFieldKickOverride, "AC2 FMV: both fields from the same lines (no shake)");
+
     // The game's sound stack is four IOP modules: Sony's CSL MIDI sequencer
     // and hardware synth, the sdr driver, and From Software's FSIOPSND, which
     // drives them and streams the ADS music from the disc. They run natively
