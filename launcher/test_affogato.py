@@ -24,7 +24,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import affogato  # noqa: E402
 
 REAL_ISO = "/home/kalvarez/.t3/projects/ac2recomp/Armored Core 2 (USA).iso"
-VERIFIED = {"path": None, "status": "verified", "size": 1, "boot": "SLUS_200.14", "region": "NTSC-U", "message": ""}
+REAL_SHA256 = "5d0d74f418a60c3e71b8ab082a63935c10ad06efe5a4f9328105229ff0f7a50e"
+VERIFIED = {"path": None, "status": "verified", "size": 1, "boot": "SLUS_200.14", "region": "NTSC-U", "sha256": None, "message": ""}
 
 
 def make_launcher(root: str) -> affogato.Launcher:
@@ -158,9 +159,14 @@ class Disc(unittest.TestCase):
 
     @unittest.skipUnless(os.path.exists(REAL_ISO), "the player's disc image isn't here")
     def test_real_disc(self):
-        disc = affogato.check_disc(REAL_ISO, "SLUS_200.14")
-        self.assertEqual((disc["status"], disc["boot"], disc["region"]), ("verified", "SLUS_200.14", "NTSC-U"))
+        disc = affogato.check_disc(REAL_ISO, "SLUS_200.14", REAL_SHA256)
+        self.assertEqual((disc["status"], disc["boot"], disc["region"], disc["sha256"]),
+                         ("verified", "SLUS_200.14", "NTSC-U", REAL_SHA256))
         self.assertEqual(affogato.check_disc(REAL_ISO, "SLES_500.00")["status"], "wrong_disc")
+        bad = affogato.check_disc(REAL_ISO, "SLUS_200.14", "0" * 64)
+        self.assertEqual(bad["status"], "bad_hash")
+        self.assertEqual(bad["sha256"], REAL_SHA256)
+        self.assertIn("checksum doesn't match", bad["message"])
 
 
 class Server(unittest.TestCase):
@@ -204,10 +210,34 @@ class Server(unittest.TestCase):
         status, payload = self.request("GET", "/api/state", host="localhost:%d" % self.port)
         self.assertEqual(status, 200)
         state = json.loads(payload)
+        self.assertEqual(state["mode"], "dev")
         self.assertEqual(state["disc"]["status"], "missing")
         self.assertFalse(state["ready"])
         self.assertEqual([s["id"] for s in state["build"]["steps"]],
-                         ["disc", "extract", "analyze", "names", "derive", "lift", "compile"])
+                         ["disc", "extract", "analyze", "names", "lift", "compile"])
+
+    def test_release_mode_disables_build(self):
+        with tempfile.TemporaryDirectory() as root:
+            launcher = make_launcher(root)
+            rel = affogato.Launcher(repo=root, game_dir=launcher.game_dir, exe=launcher.exe)
+            self.assertTrue(rel.release)
+            self.assertEqual(rel.state()["mode"], "release")
+            with self.assertRaises(affogato.ApiError) as caught:
+                rel.start_build({"from": "start"})
+            self.assertEqual(caught.exception.status, 409)
+
+    def test_commands_skip_derive_and_use_fast_lift_when_hashed(self):
+        with tempfile.TemporaryDirectory() as root:
+            launcher = make_launcher(root)
+            self.assertNotIn("derive", launcher.commands("/d.iso"))
+            self.assertIn("--structure", launcher.commands("/d.iso")["lift"])
+            launcher.game["executable_sha256"] = REAL_SHA256
+            self.assertIn("--no-verify", launcher.commands("/d.iso")["lift"])
+            self.assertNotIn("--structure", launcher.commands("/d.iso")["lift"])
+            verified = affogato.Launcher(repo=affogato.REPO, game_dir=launcher.game_dir,
+                                         exe=launcher.exe, verify_lift=True)
+            verified.game["executable_sha256"] = REAL_SHA256
+            self.assertIn("--structure", verified.commands("/d.iso")["lift"])
 
     def test_page_and_static_whitelist(self):
         status, page = self.request("GET", "/", token=False)
@@ -332,11 +362,11 @@ class Pipeline(unittest.TestCase):
             commands = {s[0]: echo for s in affogato.STEPS}
             build = self.run_build(launcher, dict(commands, lift=fail))
             self.assertEqual([s["status"] for s in build["steps"]],
-                             ["done"] * 5 + ["failed", "waiting"])
+                             ["done"] * 4 + ["failed", "waiting"])
             self.assertIn("exit code 3", build["error"])
             self.assertIn("broken", build["log"])
             build = self.run_build(launcher, commands, "resume")
-            self.assertEqual([s["status"] for s in build["steps"]], ["done"] * 7)
+            self.assertEqual([s["status"] for s in build["steps"]], ["done"] * 6)
             self.assertEqual(build["percent"], 100)
             self.assertEqual(build["steps"][0]["seconds"], None)        # (resumed past it)
             with open(launcher.build_log) as handle:
@@ -365,7 +395,7 @@ class Pipeline(unittest.TestCase):
                 time.sleep(0.05)
             self.assertLess(time.time() - started, 5)
             statuses = [s["status"] for s in launcher.build_object(launcher.disc())["steps"]]
-            self.assertEqual(statuses, ["done", "stopped"] + ["waiting"] * 5)
+            self.assertEqual(statuses, ["done", "stopped"] + ["waiting"] * 4)
 
     @unittest.skipIf(affogato.PLATFORM != "linux", "process groups and /proc")
     def test_a_step_an_earlier_launcher_left_running_is_stopped(self):

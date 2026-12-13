@@ -1,0 +1,99 @@
+# Release & Distribution Architecture
+
+AC2Recomp (Phobos) ships releases as **prebuilt native binaries** (Model A) using `ps2-port-engine`'s packager ([`engine/tools/package.py`](../engine/tools/package.py)) and built-in updater ([`engine/host/src/updater.cpp`](../engine/host/src/updater.cpp)).
+
+## How releases work
+
+- **Git repository stays strictly clean-room.** No lifted C++ (`games/ac2/src/`), extracted ELF (`games/ac2/extracted/`), VU manifests (`build/vu_programs.txt`), or disc assets are ever committed.
+- **Release archives contain the compiled native port only.** Players download a single zip (Windows) or `.tar.gz` (Linux) with no Python, CMake, Ninja, or C++ compiler prerequisites.
+- **Zero game assets are distributed.** On first launch, the executable prompts for the player's own `Armored Core 2 (USA).iso`, checks `SYSTEM.CNF` (`BOOT2 = SLUS_200.14`) **and** verifies the SHA-256 checksum of `SLUS_200.14` (`executable_sha256` in [`games/ac2/game.json`](../games/ac2/game.json)), remembers the path in `pc_settings.ini`, and reads all game assets directly from the disc image at runtime.
+- **Why prebuilt binaries instead of shipping the lifter to players:**
+  - `derive.py` is purely a decompilation/research tool; `port.py` never compiles `src/generated/`.
+  - Prebuilt releases include **clang-cl + PGO + ThinLTO**, **AVX2 + SSE4.1 dual binaries** (automatic CPU dispatch via `cpu_check.cpp`), and **ahead-of-time compiled VU1 microprograms** (`vurecomp.py`) recorded across playthroughs—none of which a fresh local build from a user's ISO produces automatically.
+  - Every player runs the exact same binary, keeping crash logs and bug reports reproducible and enabling automatic update checks against GitHub Releases.
+
+## Release archive layout
+
+Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "AC2-PC"`, `release.github = "Zexyen/ac2recomp"`):
+
+- **Windows**: `AC2-PC-<version>-windows-x64.zip`
+  - `AC2-PC-<version>/ac2.exe` (AVX2, statically linked CRT, Phobos icon from `games/ac2/port/icon.ico`)
+  - `AC2-PC-<version>/ac2-sse4.exe` (SSE4.1 fallback launched automatically on CPUs without AVX2)
+  - `AC2-PC-<version>/README.txt` (from [`games/ac2/port/release/README.txt`](../games/ac2/port/release/README.txt))
+  - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
+- **Linux**: `AC2-PC-<version>-linux-x64.tar.gz`
+  - `AC2-PC-<version>/ac2` (AVX2, statically linked `libstdc++`/`libgcc_s`)
+  - `AC2-PC-<version>/ac2-sse4` (SSE4.1 fallback)
+  - `AC2-PC-<version>/README.txt`
+  - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
+
+The archive names match what `updater.cpp` looks for on `https://github.com/Zexyen/ac2recomp/releases`.
+
+## Cutting a release
+
+Releases must be built on a maintainer machine that has `Armored Core 2 (USA).iso` locally (never in public CI).
+
+### 1. Prepare metadata
+
+1. Bump `"version"` in [`games/ac2/game.json`](../games/ac2/game.json) (e.g. `"0.1.0-alpha"`).
+2. Update `Known issues` in [`games/ac2/port/release/README.txt`](../games/ac2/port/release/README.txt).
+3. Ensure `games/ac2/build/port/icon.ico` does **not** exist—`package.py` refuses disc-derived icons and embeds the original Phobos icon at [`games/ac2/port/icon.ico`](../games/ac2/port/icon.ico).
+
+### 2. Generate verified lifted sources and VU1 manifest
+
+```sh
+python engine/tools/isotool.py extract "Armored Core 2 (USA).iso" SLUS_200.14 -o games/ac2/extracted/
+python engine/tools/analyze.py    --game games/ac2
+python engine/tools/signatures.py --game games/ac2 name
+python engine/tools/lift.py       --game games/ac2 --structure --emit --csv
+```
+
+Record VU1 microprograms across scripted runs (and manual mission play) so `port.py` compiles them ahead of time via `vurecomp.py`:
+
+```sh
+python engine/tools/port.py --game games/ac2 build
+# Run with --vu-interpret --vu-record games/ac2/build/vu_programs.txt across missions/menus
+```
+
+### 3. Build and package Windows (x64 AVX2 + SSE4.1)
+
+```sh
+python engine/tools/port.py --game games/ac2 pgo           # clang-cl + PGO (if scripted runs exist), else: build
+python engine/tools/port.py --game games/ac2 build --sse4  # SSE4.1 fallback
+python engine/tools/package.py --game games/ac2
+```
+
+Output: `games/ac2/build/release/AC2-PC-<version>-windows-x64.zip`
+
+### 4. Build and package Linux (x64 AVX2 + SSE4.1)
+
+Using Docker ([`engine/tools/linux.py`](../engine/tools/linux.py)):
+
+```sh
+python engine/tools/linux.py --game games/ac2 build
+python engine/tools/linux.py --game games/ac2 build --sse4
+python engine/tools/package.py --game games/ac2 --platform linux
+```
+
+Output: `games/ac2/build/release/AC2-PC-<version>-linux-x64.tar.gz`
+
+`package.py` automatically verifies that:
+- C/C++ runtimes are statically linked (`dumpbin` on Windows, ELF `DT_NEEDED` on Linux).
+- No local developer/container paths are embedded in the binaries.
+- No disc-derived icon (`build/port/icon.ico`) was bundled.
+- All third-party notices are present.
+
+### 5. Publish to GitHub Releases
+
+1. Tag the commit `v<version>` (matching `game.json`'s `"version"`).
+2. Create a GitHub Release on `Zexyen/ac2recomp` for tag `v<version>` and attach both archives (plus SHA-256 checksums for the release zips).
+
+## Using Affogato with a release build
+
+Players can run `ac2(.exe)` directly—it prompts for the disc on first launch and exposes all settings via `F9`. For players who also want the Affogato frontend for disc setup, settings, and texture pack management without the developer build pipeline:
+
+```sh
+python launcher/affogato.py --release --exe /path/to/ac2
+```
+
+Affogato also enters release mode automatically whenever `engine/tools/port.py` is absent.

@@ -67,10 +67,13 @@ Put your disc image at the repository root as `Armored Core 2 (USA).iso`
 python engine/tools/isotool.py extract "Armored Core 2 (USA).iso" SLUS_200.14 -o games/ac2/extracted/
 python engine/tools/analyze.py    --game games/ac2
 python engine/tools/signatures.py --game games/ac2 name
-python engine/tools/derive.py     --game games/ac2 --emit --csv
-python engine/tools/lift.py       --game games/ac2 --structure --emit --csv
-python engine/tools/port.py       --game games/ac2          # build and run
+python engine/tools/lift.py       --game games/ac2 --no-verify --emit   # fast build; use --structure --emit --csv for full verification
+python engine/tools/port.py       --game games/ac2                      # build and run
 ```
+
+(`engine/tools/derive.py --game games/ac2 --emit --csv` is optional and only needed for human-readable decompilation in `games/ac2/src/generated/`; `port.py` compiles `games/ac2/src/lifted/` directly.)
+
+For packaging and shipping prebuilt releases to end users, see [docs/RELEASING.md](docs/RELEASING.md).
 
 `port.py run -- <options>` passes options to the port itself. Two useful ones
 are `--memcard <dir>` for a memory card folder and `--virtual-time` for runs
@@ -78,9 +81,9 @@ that come out the same on every machine.
 
 ### Affogato Launcher
 
-The launcher does the same steps from one window: it checks your disc, runs
+The launcher does the same steps from one window: it checks your disc (including its `SLUS_200.14` SHA-256), runs
 the pipeline (it stops and resumes at any step), edits the port's settings and
-starts the game.
+starts the game. With `--release --exe <path>`, it runs as a settings and disc-setup frontend for a prebuilt release binary.
 
 ```sh
 python launcher/affogato.py
