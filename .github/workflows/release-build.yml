@@ -1,0 +1,307 @@
+name: Release Builders
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      linux_tarball:
+        description: "Build Linux x64 .tar.gz archive"
+        type: boolean
+        default: true
+      linux_appimage:
+        description: "Build Linux x64 .AppImage"
+        type: boolean
+        default: true
+      windows_zip:
+        description: "Build Windows x64 .zip (via win_cross.py)"
+        type: boolean
+        default: true
+      linux_build_mode:
+        description: "Linux build mode (docker = Ubuntu 22.04 glibc 2.35; native = host toolchain)"
+        type: choice
+        default: docker
+        options:
+          - docker
+          - native
+      verify_lift:
+        description: "Run full lift.py --structure verification (always on for v* tags)"
+        type: boolean
+        default: false
+      publish_release:
+        description: "Create/update GitHub Release (always on for v* tags)"
+        type: boolean
+        default: false
+      draft_release:
+        description: "Create GitHub Release as a draft when publishing"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-releases:
+    name: Build & Package (Linux + Windows Cross)
+    runs-on: [self-hosted, linux, x64, proxmox]
+    env:
+      AC2_ELF_PATH: ${{ vars.AC2_ELF_PATH }}
+      AC2_DISC_PATH: ${{ vars.AC2_DISC_PATH }}
+      AC2_VU_MANIFEST_PATH: ${{ vars.AC2_VU_MANIFEST_PATH }}
+      PS2_XWIN_DIR: ${{ vars.PS2_XWIN_DIR }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Resolve build configuration
+        id: cfg
+        run: |
+          set -euo pipefail
+          VERSION="$(python3 -c "import json; print(json.load(open('games/ac2/game.json'))['version'])")"
+          EXPECTED_SHA="$(python3 -c "import json; print(json.load(open('games/ac2/game.json'))['executable_sha256'])")"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "expected_sha=${EXPECTED_SHA}" >> "$GITHUB_OUTPUT"
+
+          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
+            if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} does not match games/ac2/game.json version (${VERSION})"
+              exit 1
+            fi
+            LINUX_TARBALL=true
+            LINUX_APPIMAGE=true
+            WINDOWS_ZIP=true
+            LINUX_MODE=docker
+            VERIFY_LIFT=true
+            PUBLISH_RELEASE=true
+            DRAFT_RELEASE=true
+          else
+            LINUX_TARBALL="${{ inputs.linux_tarball }}"
+            LINUX_APPIMAGE="${{ inputs.linux_appimage }}"
+            WINDOWS_ZIP="${{ inputs.windows_zip }}"
+            LINUX_MODE="${{ inputs.linux_build_mode }}"
+            VERIFY_LIFT="${{ inputs.verify_lift }}"
+            PUBLISH_RELEASE="${{ inputs.publish_release }}"
+            DRAFT_RELEASE="${{ inputs.draft_release }}"
+          fi
+
+          if [ "${LINUX_TARBALL}" != "true" ] && [ "${LINUX_APPIMAGE}" != "true" ] && [ "${WINDOWS_ZIP}" != "true" ]; then
+            echo "::error::Select at least one release target (linux_tarball, linux_appimage, or windows_zip)"
+            exit 1
+          fi
+
+          if [ "${LINUX_TARBALL}" = "true" ] && [ "${LINUX_APPIMAGE}" = "true" ]; then
+            LINUX_FMT=all
+          elif [ "${LINUX_APPIMAGE}" = "true" ]; then
+            LINUX_FMT=appimage
+          elif [ "${LINUX_TARBALL}" = "true" ]; then
+            LINUX_FMT=tar.gz
+          else
+            LINUX_FMT=none
+          fi
+
+          {
+            echo "linux_tarball=${LINUX_TARBALL}"
+            echo "linux_appimage=${LINUX_APPIMAGE}"
+            echo "linux_format=${LINUX_FMT}"
+            echo "linux_mode=${LINUX_MODE}"
+            echo "windows_zip=${WINDOWS_ZIP}"
+            echo "verify_lift=${VERIFY_LIFT}"
+            echo "publish_release=${PUBLISH_RELEASE}"
+            echo "draft_release=${DRAFT_RELEASE}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Install build prerequisites
+        run: |
+          set -euo pipefail
+          PKGS=(python3 python3-pil file desktop-file-utils)
+          if [ "${{ steps.cfg.outputs.windows_zip }}" = "true" ]; then
+            PKGS+=(clang lld llvm cmake ninja-build glslang-tools)
+          fi
+          if [ "${{ steps.cfg.outputs.linux_format }}" != "none" ] && [ "${{ steps.cfg.outputs.linux_mode }}" = "native" ]; then
+            PKGS+=(clang lld cmake ninja-build pkg-config glslang-tools \
+              libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+              libxss-dev libxfixes-dev libxtst-dev libxinerama-dev \
+              libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+              libegl-dev libgl-dev libasound2-dev libpulse-dev libudev-dev \
+              libdbus-1-dev libvulkan-dev)
+          fi
+          if [ "${{ steps.cfg.outputs.publish_release }}" = "true" ] && ! command -v gh >/dev/null 2>&1; then
+            PKGS+=(gh)
+          fi
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "${PKGS[@]}"
+
+      - name: Stage and verify SLUS_200.14 from self-hosted runner
+        run: |
+          set -euo pipefail
+          mkdir -p games/ac2/extracted games/ac2/build
+          rm -f games/ac2/build/port/icon.ico
+          rm -rf games/ac2/build/release
+
+          ELF_OUT="games/ac2/extracted/SLUS_200.14"
+          ELF_SRC=""
+          for candidate in \
+            "${AC2_ELF_PATH:-}" \
+            "/opt/ac2/SLUS_200.14" \
+            "${HOME}/.local/share/ac2-ci/SLUS_200.14"; do
+            if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
+              ELF_SRC="${candidate}"
+              break
+            fi
+          done
+
+          if [ -n "${ELF_SRC}" ]; then
+            cp -f "${ELF_SRC}" "${ELF_OUT}"
+          else
+            DISC_SRC=""
+            for candidate in \
+              "${AC2_DISC_PATH:-}" \
+              "/opt/ac2/Armored Core 2 (USA).iso" \
+              "/opt/ac2/Armored Core 2 (USA).chd" \
+              "${HOME}/.local/share/ac2-ci/Armored Core 2 (USA).iso" \
+              "${HOME}/.local/share/ac2-ci/Armored Core 2 (USA).chd"; do
+              if [ -n "${candidate}" ] && [ -f "${candidate}" ]; then
+                DISC_SRC="${candidate}"
+                break
+              fi
+            done
+            if [ -z "${DISC_SRC}" ]; then
+              echo "::error::Neither SLUS_200.14 nor an AC2 disc image was found on this runner. Set repository variable AC2_ELF_PATH or AC2_DISC_PATH (or place SLUS_200.14 under /opt/ac2/ or ~/.local/share/ac2-ci/)."
+              exit 1
+            fi
+            python3 engine/tools/isotool.py extract "${DISC_SRC}" SLUS_200.14 -o games/ac2/extracted/
+          fi
+
+          ACTUAL_SHA="$(sha256sum "${ELF_OUT}" | awk '{print $1}')"
+          EXPECTED_SHA="${{ steps.cfg.outputs.expected_sha }}"
+          if [ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "::error::SLUS_200.14 SHA-256 mismatch (got ${ACTUAL_SHA}, expected ${EXPECTED_SHA})"
+            exit 1
+          fi
+          echo "Verified SLUS_200.14 (${ACTUAL_SHA})"
+
+          for vu_candidate in \
+            "${AC2_VU_MANIFEST_PATH:-}" \
+            "/opt/ac2/vu_programs.txt" \
+            "${HOME}/.local/share/ac2-ci/vu_programs.txt"; do
+            if [ -n "${vu_candidate}" ] && [ -f "${vu_candidate}" ]; then
+              cp -f "${vu_candidate}" games/ac2/build/vu_programs.txt
+              echo "Loaded VU1 manifest from ${vu_candidate}"
+              break
+            fi
+          done
+
+      - name: Analyze and lift AC2 executable
+        run: |
+          set -euo pipefail
+          python3 engine/tools/analyze.py --game games/ac2
+          python3 engine/tools/signatures.py --game games/ac2 name
+          if [ "${{ steps.cfg.outputs.verify_lift }}" = "true" ]; then
+            if command -v cargo >/dev/null 2>&1; then
+              python3 engine/tools/build_native.py ee_core || true
+            fi
+            python3 engine/tools/lift.py --game games/ac2 --structure --emit --csv
+          else
+            python3 engine/tools/lift.py --game games/ac2 --no-verify --emit
+          fi
+
+      - name: Build and package Linux x64
+        if: steps.cfg.outputs.linux_format != 'none'
+        run: |
+          set -euo pipefail
+          JOBS="$(nproc)"
+          if [ "${{ steps.cfg.outputs.linux_mode }}" = "native" ]; then
+            python3 engine/tools/linux.py --game games/ac2 build --native --jobs "${JOBS}"
+            python3 engine/tools/linux.py --game games/ac2 build --sse4 --native --jobs "${JOBS}"
+          else
+            python3 engine/tools/linux.py --game games/ac2 build --jobs "${JOBS}"
+            python3 engine/tools/linux.py --game games/ac2 build --sse4 --jobs "${JOBS}"
+          fi
+          python3 engine/tools/package.py --game games/ac2 --platform linux --format "${{ steps.cfg.outputs.linux_format }}"
+
+      - name: Smoke-verify Linux AppImage
+        if: steps.cfg.outputs.linux_appimage == 'true'
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          APPIMAGES=(games/ac2/build/release/*-linux-x64.AppImage)
+          test "${#APPIMAGES[@]}" -eq 1
+          APPIMAGE="${APPIMAGES[0]}"
+          test -x "${APPIMAGE}"
+          TMPDIR="$(mktemp -d)"
+          trap 'rm -rf "${TMPDIR}"' EXIT
+          (cd "${TMPDIR}" && APPIMAGE_EXTRACT_AND_RUN=1 "${GITHUB_WORKSPACE}/${APPIMAGE}" --appimage-extract >/dev/null)
+          test -x "${TMPDIR}/squashfs-root/AppRun"
+          test -x "${TMPDIR}/squashfs-root/usr/bin/ac2"
+          test -x "${TMPDIR}/squashfs-root/usr/bin/ac2-sse4"
+          test -f "${TMPDIR}/squashfs-root/ac2.desktop"
+          test -f "${TMPDIR}/squashfs-root/ac2.png"
+          test -f "${TMPDIR}/squashfs-root/usr/share/doc/ac2/README.txt"
+          test -f "${TMPDIR}/squashfs-root/usr/share/doc/ac2/THIRD-PARTY-NOTICES.txt"
+          echo "AppImage structure verified: ${APPIMAGE}"
+
+      - name: Reclaim Docker disk before Windows cross-build
+        if: steps.cfg.outputs.linux_format != 'none' && steps.cfg.outputs.linux_mode == 'docker' && steps.cfg.outputs.windows_zip == 'true'
+        run: |
+          docker volume rm -f ps2port_linux_ac2 2>/dev/null || true
+          docker system prune -af >/dev/null 2>&1 || true
+
+      - name: Build and package Windows x64 (cross-build)
+        if: steps.cfg.outputs.windows_zip == 'true'
+        run: |
+          set -euo pipefail
+          python3 engine/tools/win_cross.py setup
+          python3 engine/tools/win_cross.py --game games/ac2 build
+          python3 engine/tools/win_cross.py --game games/ac2 build --sse4
+          python3 engine/tools/win_cross.py --game games/ac2 package
+
+      - name: Generate SHA-256 checksums
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          cd games/ac2/build/release
+          FILES=(*.zip *.tar.gz *.AppImage)
+          test "${#FILES[@]}" -gt 0
+          sha256sum "${FILES[@]}" > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ac2-release-${{ steps.cfg.outputs.version }}
+          path: games/ac2/build/release/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: steps.cfg.outputs.publish_release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG="v${{ steps.cfg.outputs.version }}"
+          shopt -s nullglob
+          FILES=(games/ac2/build/release/*)
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" "${FILES[@]}" --clobber
+          else
+            DRAFT_FLAG=()
+            if [ "${{ steps.cfg.outputs.draft_release }}" = "true" ]; then
+              DRAFT_FLAG=(--draft)
+            fi
+            gh release create "${TAG}" "${FILES[@]}" \
+              --title "AC2Recomp ${TAG}" \
+              --generate-notes \
+              "${DRAFT_FLAG[@]}"
+          fi
+
+      - name: Scrub disc-derived workspace artifacts
+        if: always()
+        run: |
+          rm -rf games/ac2/extracted games/ac2/src

@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  python-and-rust:
+    name: Python, Launcher & Rust (derive_core / ee_core)
+    runs-on: [self-hosted, linux, x64, proxmox]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            engine/native/ee_core
+            engine/native/derive_core
+
+      - name: Install Python test dependencies
+        run: python -m pip install --upgrade pip pytest pillow
+
+      - name: Build native Rust extensions
+        run: python engine/tools/build_native.py
+
+      - name: Run engine and launcher Python tests
+        run: pytest engine/tests launcher/test_affogato.py
+
+      - name: Validate AC2 metadata and settings asset generator
+        run: |
+          python -c "import json; json.load(open('games/ac2/game.json')); json.load(open('launcher/settings.json'))"
+          python games/ac2/port/gen_settings_assets.py \
+            --catalog launcher/settings.json \
+            --fonts games/ac2/port/fonts \
+            --out-catalog /tmp/ac2_settings_catalog.inc \
+            --out-fonts /tmp/ac2_settings_fonts.inc \
+            --art-icon assets/icon.png \
+            --art-patch docs/brand/patch/nest-program-phobos-patch-256.png \
+            --out-art /tmp/ac2_launcher_art.inc
+
+  host-and-gpu-tests:
+    name: Native C++ Host & GPU Tests (Linux)
+    runs-on: [self-hosted, linux, x64, proxmox]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install native build and lavapipe dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3 clang lld cmake ninja-build pkg-config glslang-tools \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev \
+            libxss-dev libxfixes-dev libxtst-dev libxinerama-dev \
+            libxkbcommon-dev libwayland-dev wayland-protocols libdecor-0-dev \
+            libegl-dev libgl-dev libasound2-dev libpulse-dev libudev-dev \
+            libdbus-1-dev libvulkan-dev mesa-vulkan-drivers vulkan-tools xvfb
+
+      - name: Cache CMake FetchContent dependencies
+        uses: actions/cache@v4
+        with:
+          path: build/host-tests/_deps
+          key: host-deps-${{ runner.os }}-${{ hashFiles('engine/gpu/CMakeLists.txt', 'engine/cmake/libchdr.cmake') }}
+          restore-keys: |
+            host-deps-${{ runner.os }}-
+
+      - name: Configure ps2host and ps2gpu tests
+        run: |
+          cmake -S engine/host -B build/host-tests -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DPS2_HOST_GLSLANG=/usr/bin/glslangValidator
+
+      - name: Build ps2host_tests and ps2gpu_tests
+        run: cmake --build build/host-tests --target ps2host_tests ps2gpu_tests -j "$(nproc)"
+
+      - name: Run ps2host_tests
+        run: ./build/host-tests/ps2host_tests
+
+      - name: Run ps2gpu_tests (Mesa lavapipe)
+        run: |
+          if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then
+            export VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json
+          fi
+          xvfb-run -a ./build/host-tests/ps2gpu/ps2gpu_tests

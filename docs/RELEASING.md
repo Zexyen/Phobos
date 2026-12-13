@@ -5,7 +5,7 @@ AC2Recomp (Phobos) ships releases as **prebuilt native binaries** (Model A) usin
 ## How releases work
 
 - **Git repository stays strictly clean-room.** No lifted C++ (`games/ac2/src/`), extracted ELF (`games/ac2/extracted/`), VU manifests (`build/vu_programs.txt`), or disc assets are ever committed.
-- **Release archives contain the compiled native port only.** Players download a single zip (Windows) or `.tar.gz` (Linux) with no Python, CMake, Ninja, or C++ compiler prerequisites.
+- **Release archives contain the compiled native port only.** Players download a single zip (Windows), `.tar.gz` (Linux), or `.AppImage` (Linux) with no Python, CMake, Ninja, or C++ compiler prerequisites.
 - **Zero game assets are distributed.** On first launch, the executable prompts for the player's own `Armored Core 2 (USA)` disc image (`.iso`, `.chd` or `.cue`/`.bin`), checks `SYSTEM.CNF` (`BOOT2 = SLUS_200.14`) **and** verifies the SHA-256 checksum of `SLUS_200.14` (`executable_sha256` in [`games/ac2/game.json`](../games/ac2/game.json)), remembers the path in `pc_settings.ini`, and reads all game assets directly from the disc image at runtime.
 - **Why prebuilt binaries instead of shipping the lifter to players:**
   - `derive.py` is purely a decompilation/research tool; `port.py` never compiles `src/generated/`.
@@ -21,17 +21,28 @@ Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "
   - `AC2-PC-<version>/ac2-sse4.exe` (SSE4.1 fallback launched automatically on CPUs without AVX2)
   - `AC2-PC-<version>/README.txt` (from [`games/ac2/port/release/README.txt`](../games/ac2/port/release/README.txt))
   - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
-- **Linux**: `AC2-PC-<version>-linux-x64.tar.gz`
+- **Linux (tarball)**: `AC2-PC-<version>-linux-x64.tar.gz`
   - `AC2-PC-<version>/ac2` (AVX2, statically linked `libstdc++`/`libgcc_s`)
   - `AC2-PC-<version>/ac2-sse4` (SSE4.1 fallback)
   - `AC2-PC-<version>/README.txt`
   - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
+- **Linux (AppImage)**: `AC2-PC-<version>-linux-x64.AppImage`
+  - Single-file executable AppImage bundling `usr/bin/ac2` (AVX2) + `usr/bin/ac2-sse4` (automatic SSE4.1 fallback via `cpu_check.cpp`), Phobos icon (`assets/icon.png`), desktop entry (`ac2.desktop`), `README.txt`, and `THIRD-PARTY-NOTICES.txt`.
+  - Player files (`pc_settings.ini`, `memcard/`, logs) are always stored in `$XDG_DATA_HOME/ac2` (`~/.local/share/ac2`), even under `--appimage-extract-and-run`, and first-launch disc discovery also checks beside the `.AppImage` file.
 
 The archive names match what `updater.cpp` looks for on `https://github.com/Zexyen/ac2recomp/releases`.
 
 ## Cutting a release
 
-Releases must be built on a maintainer machine that has `Armored Core 2 (USA).iso` locally (never in public CI).
+Releases must be built either on a maintainer machine or on a **private self-hosted Linux runner** that has `Armored Core 2 (USA).iso` / `SLUS_200.14` locally (never on public GitHub-hosted runners).
+
+## CI & automated release builders
+
+- **Clean-room PR CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): runs on ephemeral Proxmox LXC runners (`[self-hosted, linux, x64, proxmox]`) with zero game material. Builds `ee_core` and `derive_core`, runs the full engine and Affogato Python test suites, validates `game.json` / `settings.json` / `gen_settings_assets.py`, and builds & runs `ps2host_tests` and `ps2gpu_tests` (on Mesa lavapipe).
+- **Self-hosted release builder** ([`.github/workflows/release-build.yml`](../.github/workflows/release-build.yml)): runs on `[self-hosted, linux, x64, proxmox]` via `workflow_dispatch` or `v*` tag push.
+  - Toggleable artifacts: **Linux `.tar.gz`**, **Linux `.AppImage`**, and **Windows `.zip`** (via `win_cross.py`), plus `SHA256SUMS.txt` and optional draft GitHub Release publishing.
+  - **Runner setup**: on the Proxmox runner host (`gh-runner-pool`), `SLUS_200.14` and `vu_programs.txt` live under `/var/lib/gh-runner-pool/repo-files/Zexyen/ac2recomp/opt/ac2/` and are pushed into `/opt/ac2/` only for `Zexyen/ac2recomp` jobs (or override with repository variables `AC2_ELF_PATH` / `AC2_DISC_PATH` / `AC2_VU_MANIFEST_PATH`). Docker is used by default for Ubuntu 22.04 (glibc 2.35) Linux builds; pass `linux_build_mode=native` to build with the runner's host toolchain instead.
+  - `games/ac2/extracted/` and `games/ac2/src/` are scrubbed in an `always()` cleanup step at the end of every run.
 
 ### 1. Prepare metadata
 
@@ -78,15 +89,21 @@ Output: `games/ac2/build/release/AC2-PC-<version>-windows-x64.zip`
 
 ### 4. Build and package Linux (x64 AVX2 + SSE4.1)
 
-Using Docker ([`engine/tools/linux.py`](../engine/tools/linux.py)):
+Using Docker ([`engine/tools/linux.py`](../engine/tools/linux.py)) for Ubuntu 22.04 / glibc 2.35 compatibility (or pass `--native` on an Ubuntu 22.04 host without Docker):
 
 ```sh
 python engine/tools/linux.py --game games/ac2 build
 python engine/tools/linux.py --game games/ac2 build --sse4
-python engine/tools/package.py --game games/ac2 --platform linux
+python engine/tools/package.py --game games/ac2 --platform linux --format tar.gz    # .tar.gz only (default)
+python engine/tools/package.py --game games/ac2 --platform linux --format appimage  # .AppImage only
+python engine/tools/package.py --game games/ac2 --platform linux --format all       # both .tar.gz and .AppImage
 ```
 
-Output: `games/ac2/build/release/AC2-PC-<version>-linux-x64.tar.gz`
+Outputs:
+- `games/ac2/build/release/AC2-PC-<version>-linux-x64.tar.gz`
+- `games/ac2/build/release/AC2-PC-<version>-linux-x64.AppImage`
+
+`package.py` automatically downloads and SHA-256-verifies `appimagetool` (`1.9.1`) into `~/.local/bin/appimagetool` if it is not already on `PATH` or set via `PS2_APPIMAGETOOL` / `--appimagetool`, and runs it with `APPIMAGE_EXTRACT_AND_RUN=1` so FUSE is not required in CI or containers.
 
 `package.py` automatically verifies that:
 - C/C++ runtimes are statically linked (pure-Python PE32+ import parser on Windows binaries—works on both Linux and Windows—and ELF `DT_NEEDED` parser on Linux).

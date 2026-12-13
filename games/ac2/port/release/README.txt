@@ -33,9 +33,12 @@ Getting started
 
 1. Extract this archive somewhere writable (on Windows, avoid Program Files):
    the port keeps its settings, saves and logs beside the executable. On Linux,
-   if the install folder is read-only, player files go in ~/.local/share/ac2.
-2. Run ac2.exe (Windows) or ./ac2 (Linux). On first launch, choose your
-   Armored Core 2 (USA) disc image; the port verifies SLUS_200.14 before
+   if the install folder is read-only (or when running the .AppImage), player
+   files go in ~/.local/share/ac2.
+2. Run ac2.exe (Windows), ./ac2 (Linux .tar.gz), or mark the AppImage
+   executable and launch it (chmod +x AC2-PC-*.AppImage && ./AC2-PC-*.AppImage).
+   On first launch, choose your Armored Core 2 (USA) disc image (or place it
+   beside the executable / .AppImage); the port verifies SLUS_200.14 before
    booting and remembers the path in pc_settings.ini.
 
 Shortcuts:
