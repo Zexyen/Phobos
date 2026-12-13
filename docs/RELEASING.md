@@ -9,7 +9,7 @@ AC2Recomp (Phobos) ships releases as **prebuilt native binaries** (Model A) usin
 - **Zero game assets are distributed.** On first launch, the executable prompts for the player's own `Armored Core 2 (USA).iso`, checks `SYSTEM.CNF` (`BOOT2 = SLUS_200.14`) **and** verifies the SHA-256 checksum of `SLUS_200.14` (`executable_sha256` in [`games/ac2/game.json`](../games/ac2/game.json)), remembers the path in `pc_settings.ini`, and reads all game assets directly from the disc image at runtime.
 - **Why prebuilt binaries instead of shipping the lifter to players:**
   - `derive.py` is purely a decompilation/research tool; `port.py` never compiles `src/generated/`.
-  - Prebuilt releases include **clang-cl + PGO + ThinLTO**, **AVX2 + SSE4.1 dual binaries** (automatic CPU dispatch via `cpu_check.cpp`), and **ahead-of-time compiled VU1 microprograms** (`vurecomp.py`) recorded across playthroughs—none of which a fresh local build from a user's ISO produces automatically.
+  - Prebuilt releases include **clang-cl + ThinLTO** (`"lto": true`), **AVX2 + SSE4.1 dual binaries** (automatic CPU dispatch via `cpu_check.cpp`), static hot-path branch/cold-path layout, and **ahead-of-time compiled VU1 microprograms** (`vurecomp.py`) recorded across playthroughs—none of which a fresh local build from a user's ISO produces automatically.
   - Every player runs the exact same binary, keeping crash logs and bug reports reproducible and enabling automatic update checks against GitHub Releases.
 
 ## Release archive layout
@@ -57,9 +57,20 @@ python engine/tools/port.py --game games/ac2 build
 
 ### 3. Build and package Windows (x64 AVX2 + SSE4.1)
 
+**From Linux (recommended — Vulkan-only, uses `clang-cl` + `lld-link` + `llvm-rc` + `xwin`):**
+
 ```sh
-python engine/tools/port.py --game games/ac2 pgo           # clang-cl + PGO (if scripted runs exist), else: build
-python engine/tools/port.py --game games/ac2 build --sse4  # SSE4.1 fallback
+python engine/tools/win_cross.py setup                        # one-time: downloads MSVC CRT & Windows SDK
+python engine/tools/win_cross.py --game games/ac2 build
+python engine/tools/win_cross.py --game games/ac2 build --sse4
+python engine/tools/win_cross.py --game games/ac2 package
+```
+
+**Or natively on Windows (includes optional D3D11 fallback & PGO):**
+
+```sh
+python engine/tools/port.py --game games/ac2 build            # or `pgo` once port/runs/*.args exist
+python engine/tools/port.py --game games/ac2 build --sse4
 python engine/tools/package.py --game games/ac2
 ```
 
@@ -78,7 +89,7 @@ python engine/tools/package.py --game games/ac2 --platform linux
 Output: `games/ac2/build/release/AC2-PC-<version>-linux-x64.tar.gz`
 
 `package.py` automatically verifies that:
-- C/C++ runtimes are statically linked (`dumpbin` on Windows, ELF `DT_NEEDED` on Linux).
+- C/C++ runtimes are statically linked (pure-Python PE32+ import parser on Windows binaries—works on both Linux and Windows—and ELF `DT_NEEDED` parser on Linux).
 - No local developer/container paths are embedded in the binaries.
 - No disc-derived icon (`build/port/icon.ico`) was bundled.
 - All third-party notices are present.
