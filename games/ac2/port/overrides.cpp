@@ -11,23 +11,33 @@
  * Override as little as possible: the game's own code is the point.
  */
 
+#include <cstdlib>
+
 #include "controls.h"
 #include "cutscene_skip.h"
 #include "widescreen.h"
+#include "sound/sound.h"
 
 #include "ps2host/host.h"
 #include "ps2host/iop_vm.h"
 #include "ps2host/run.h"
 
 void RegisterGameOverrides() {
-    // The game's sound stack runs as its own IOP modules (iop_vm.h): Sony's CSL
-    // MIDI sequencer and hardware synth, the sdr driver, and From Software's
-    // FSIOPSND, which drives them and streams the ADS music from the disc.
-    // libsd itself is the host's. The game loads them in this order.
-    ps2host::iop::RunModule("MODMIDI.IRX");
-    ps2host::iop::RunModule("MODHSYN.IRX");
-    ps2host::iop::RunModule("SDRDRV.IRX");
-    ps2host::iop::RunModule("FSIOPSND.IRX");
+    // The game's sound stack is four IOP modules: Sony's CSL MIDI sequencer
+    // and hardware synth, the sdr driver, and From Software's FSIOPSND, which
+    // drives them and streams the ADS music from the disc. They run natively
+    // (sound/sound.h), the same to the EE; the game's SifLoadModule of them
+    // then loads nothing. AC2_SOUND_VM=1 runs the originals in the IOP
+    // interpreter instead (iop_vm.h), in the order the game loads them: the
+    // reference for A/B runs of the native driver.
+    if (std::getenv("AC2_SOUND_VM")) {
+        ps2host::iop::RunModule("MODMIDI.IRX");
+        ps2host::iop::RunModule("MODHSYN.IRX");
+        ps2host::iop::RunModule("SDRDRV.IRX");
+        ps2host::iop::RunModule("FSIOPSND.IRX");
+    } else {
+        ac2::sound::RegisterNativeSound();
+    }
 
     // Compiled VU1 fast mode: drops dead MAC/STATUS flag tracking where no VU1
     // instruction can read it; checked byte-identical across all 47 mission frames

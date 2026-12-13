@@ -19,8 +19,9 @@ Early bring-up, not playable yet.
 - The intro movie and its audio play, and the game reaches the title screen,
   the main menu and the first mission.
 - 3D missions are very slow for now, since VU1 microcode is still interpreted.
-- Sound runs From Software's own IOP modules (FSIOPSND, MODMIDI, MODHSYN,
-  SDRDRV) in the IOP interpreter.
+- Sound is native: host code in place of the game's four IOP sound modules
+  (FSIOPSND, MODMIDI, MODHSYN, SDRDRV), in `games/ac2/port/sound`.
+  `AC2_SOUND_VM=1` runs the originals in the IOP interpreter instead.
 
 What the binary has revealed so far is in
 [games/ac2/docs/FINDINGS.md](games/ac2/docs/FINDINGS.md).
