@@ -195,17 +195,6 @@ void EnsureKeyTablesLoaded() {
     g_keys_loaded = true;
 }
 
-void ReloadPlayKeys() {
-    g_play_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "play", DefaultGameplayKeys());
-    g_keys_loaded = true;
-}
-
-void ReloadMenuKeys() {
-    g_menu_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "game", DefaultMenuKeys());
-    g_keys_loaded = true;
-    NotifyMenuKeysChanged(g_menu_keys);
-}
-
 bool TableUsesKey(const ps2host::bindings::Table& table, int vk) {
     for (int i = 0; i < ps2host::bindings::kInputs; ++i)
         if (table.physical[i] == vk) return true;
@@ -778,6 +767,19 @@ u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& a, 
 
     return out;
 }
+
+void ReloadPlayKeys() {
+    g_play_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "play", DefaultGameplayKeys());
+    g_keys_loaded = true;
+}
+
+void ReloadMenuKeys() {
+    g_menu_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "game", DefaultMenuKeys());
+    g_keys_loaded = true;
+    NotifyMenuKeysChanged(g_menu_keys);
+}
+
+void ReleaseMouseCapture() { SyncMouseCapture(false); }
 
 void RegisterControlOverrides() {
     ps2host::SetControllerFilter(CaptureController);

@@ -72,6 +72,12 @@ void RotateThirdPersonPrevEye(float prev_eye[3], const float prev_target[3], flo
 ps2host::bindings::Table DefaultGameplayKeys();
 ps2host::bindings::Table DefaultMenuKeys();
 
+/* Reload cached gameplay/menu keyboard bindings from pc_settings.ini and
+   release relative mouse capture when settings change live in-game. */
+void ReloadPlayKeys();
+void ReloadMenuKeys();
+void ReleaseMouseCapture();
+
 /* Maps raw PC keyboard state into AC2's active-high gameplay ActionMasks
    using the rebindable "play" table (plus Arrow key camera fallback when not
    rebound). */

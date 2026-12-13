@@ -1457,6 +1457,8 @@ void WidescreenOnFrame() {
     ApplyLiveMainProjection(CurrentAspectScale());
 }
 
+void ApplyHudLayout() { ApplyHudGameConfig(); }
+
 void RegisterWidescreenOverrides() {
     ApplyHudGameConfig();
 
