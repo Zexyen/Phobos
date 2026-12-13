@@ -15,6 +15,7 @@
 
 #include "controls.h"
 #include "cutscene_skip.h"
+#include "prompts.h"
 #include "widescreen.h"
 #include "sound/sound.h"
 
@@ -50,6 +51,7 @@ void RegisterGameOverrides() {
     ps2host::texture_pack::SetUpscaleAvailable(true);
 
     ac2::RegisterControlOverrides();
+    ac2::RegisterPromptOverrides();
     ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterWidescreenOverrides();
 }

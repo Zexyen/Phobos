@@ -37,6 +37,7 @@
  */
 
 #include "controls.h"
+#include "prompts.h"
 
 #include <algorithm>
 #include <cmath>
@@ -202,6 +203,7 @@ void ReloadPlayKeys() {
 void ReloadMenuKeys() {
     g_menu_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "game", DefaultMenuKeys());
     g_keys_loaded = true;
+    NotifyMenuKeysChanged(g_menu_keys);
 }
 
 bool TableUsesKey(const ps2host::bindings::Table& table, int vk) {
@@ -271,6 +273,7 @@ void CaptureController(ps2host::HostPadState* pad) {
         slot = CapturedPad{};
         return;
     }
+    NotifyControllerActivity(*pad);
     if (!slot.valid || slot.frame != frame) {
         slot.state = *pad;
         slot.frame = frame;
@@ -320,6 +323,7 @@ bool LiveKeyDown(int vk) {
    mapped directly to AC2's ActionMasks inside F_00138AB8. */
 u16 Ac2KeyboardMapper() {
     EnsureKeyTablesLoaded();
+    UpdateButtonPrompts(g_menu_keys);
     const u64 frame = ps2host::FrameNumber();
     if (!InLiveGameplayNow(frame)) {
         SyncMouseCapture(false);
@@ -332,6 +336,9 @@ u16 Ac2KeyboardMapper() {
     const bool in_mission = InMissionNow(frame);
     const u16 buttons = MapNativeKeyboardMenu(g_menu_keys, g_play_keys, in_mission, g_in_pause_menu, g_in_map_screen,
                                               LiveKeyDown);
+    if (buttons & ~g_last_kb_menu_buttons) {
+        NotifyKeyboardMouseActivity();
+    }
     g_last_kb_menu_buttons = buttons;
     g_last_kb_menu_frame = frame;
     return buttons;
@@ -414,7 +421,9 @@ void AcInputUpdateOverride(lifted::Context& c) {
         if (frame >= g_last_kb_menu_frame && (frame - g_last_kb_menu_frame) <= 2u) {
             buttons = u16(buttons & ~g_last_kb_menu_buttons);
         }
-        buttons |= MapNativeKeyboardGameplay(g_play_keys, actions, LiveKeyDown);
+        const u16 kb_play = MapNativeKeyboardGameplay(g_play_keys, actions, LiveKeyDown);
+        if (kb_play != 0) NotifyKeyboardMouseActivity();
+        buttons |= kb_play;
 
         // Read raw host mouse once per gameplay frame for Player 0.
         g_frame_mouse_dx = 0.0f;
@@ -429,6 +438,10 @@ void AcInputUpdateOverride(lifted::Context& c) {
                 } else {
                     g_frame_mouse_dx = mouse.dx;
                     g_frame_mouse_dy = mouse.dy;
+                    if (effective_buttons != 0 || mouse.wheel != 0.0f ||
+                        std::fabs(mouse.dx) > 1.0f || std::fabs(mouse.dy) > 1.0f) {
+                        NotifyKeyboardMouseActivity();
+                    }
                     buttons |= MapNativeMouseButtons(effective_buttons, mouse.wheel, g_wheel_state, actions);
                 }
             }
