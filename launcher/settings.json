@@ -215,6 +215,38 @@
      "help": "Keeps an NVIDIA GPU's clocks up so a new scene doesn't hitch. Off saves battery."
     },
     {
+     "key": "hd_textures",
+     "label": "HD Texture Pack (Built-in)",
+     "kind": "choice",
+     "values": [
+      "on",
+      "off"
+     ],
+     "labels": [
+      "On",
+      "Off"
+     ],
+     "default": "on",
+     "help": "Built-in HD texture mod: neural/edge-aware GPU upscaling of all game textures with mipmaps and 16x anisotropic filtering. Press Tab in-game to compare.",
+     "screen": "mods"
+    },
+    {
+     "key": "hd_texture_scale",
+     "label": "HD texture scale",
+     "kind": "choice",
+     "values": [
+      "2x",
+      "4x"
+     ],
+     "labels": [
+      "2x",
+      "4x"
+     ],
+     "default": "4x",
+     "help": "Upscale factor for the built-in HD texture pack mod. 4x gives the sharpest mech armor and HUD detail.",
+     "screen": "mods"
+    },
+    {
      "key": "texture_pack",
      "label": "Texture pack",
      "kind": "choice",

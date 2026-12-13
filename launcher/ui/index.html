@@ -121,6 +121,7 @@ button.hint:hover span{color:#fff}
 button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)}
 .row .nm{font:600 18px var(--ui);letter-spacing:.06em}
 .row .nt{font:500 14px var(--ui);color:var(--mute)}
+.chip{display:inline-block;margin-left:10px;padding:1px 7px;font:700 10px var(--hud);letter-spacing:.12em;color:var(--ice);border:1px solid var(--line);background:rgba(44,159,196,.18);vertical-align:2px}
 .nt.msg{font:500 15px/1.35 var(--ui);color:#a9c7d4;padding:10px 4px 0;overflow-wrap:anywhere}
 .sw{width:46px;height:22px;border:1px solid var(--line);position:relative;background:rgba(2,10,18,.8);flex:none}
 .sw i{position:absolute;top:3px;left:3px;width:18px;height:14px;background:#335466}
@@ -227,7 +228,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
     <nav class="menu" aria-label="Main menu">
       <button class="mi" data-nav data-act="play" id="t-play"><span class="num">01</span><span><span class="k" style="display:block">SORTIE</span><span class="s">Play the game</span></span></button>
       <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s" id="t-asm-sub">Disc image and build</span></span></button>
-      <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Texture pack</span></span><span class="tag" id="t-tag"></span></button>
+      <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Mods and textures</span></span><span class="tag" id="t-tag"></span></button>
       <button class="mi" data-nav data-act="go" data-to="settings"><span class="num">04</span><span><span class="k" style="display:block">SYSTEM</span><span class="s">Display, graphics, controls</span></span></button>
       <button class="mi" data-nav data-act="exit"><span class="num">05</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
     </nav>
@@ -290,24 +291,27 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
   </section>
 
   <!-- ================= MODS ================= -->
-  <section class="screen" id="mods" aria-label="Texture pack">
-    <div class="head"><h1 class="ttl">PARTS</h1><div class="bar"></div><div class="crumb">Phobos / <b>Texture pack</b></div></div>
+  <section class="screen" id="mods" aria-label="Mods and textures">
+    <div class="head"><h1 class="ttl">PARTS</h1><div class="bar"></div><div class="crumb">Phobos / <b>Mods</b></div></div>
     <div class="lead">
-      <span class="ptab">Texture pack</span>
-      <h2>TEXTURE PACK</h2>
+      <span class="ptab">Built-in &amp; custom mods</span>
+      <h2>MODS &amp; TEXTURES</h2>
       <div class="rule"></div>
-      <p>A texture pack swaps the game's textures for new ones. It uses PCSX2's replacement format: PNG or DDS files named by the texture's hash.</p>
-      <p>Put the pack's files in the pack folder, or point PACK FOLDER at a pack you already have.</p>
+      <p>The built-in <em>HD Texture Pack</em> upscales every game texture on the GPU with neural/edge-aware super-resolution, mipmaps and 16× anisotropic filtering — including custom AC paint schemes.</p>
+      <p>Press <em>Tab</em> in-game to compare HD and original textures live. Custom PCSX2 PNG/DDS packs override individual textures on top.</p>
       <p id="m-where"></p>
     </div>
-    <div class="panel main" style="padding:24px 26px">
-      <div class="label">TEXTURE PACK</div>
-      <button class="row" data-nav data-act="tp" id="m-tp" role="switch"><span class="sw" id="m-sw"><i></i></span><span><span class="nm" style="display:block">Use the texture pack</span><span class="nt">Off shows the game's own textures. Applies the next time the game starts.</span></span></button>
-      <div class="label" style="margin-top:22px"><label for="m-dir">PACK FOLDER</label></div>
+    <div class="panel main" style="padding:20px 26px;overflow-y:auto">
+      <div class="label">BUILT-IN MOD<span>GPU UPSCALER</span></div>
+      <button class="row" data-nav data-act="hd" id="m-hd" role="switch"><span class="sw" id="m-hd-sw"><i></i></span><span><span class="nm" style="display:block">HD Texture Pack<span class="chip">BUILT-IN</span></span><span class="nt">Upscales all decoded textures on the GPU (no extra disc assets needed).</span></span><span class="right" id="m-hd-state"></span></button>
+      <button class="row" data-nav data-act="hdscale" id="m-hd-scale"><span class="nm">Upscale resolution</span><span class="nt" style="margin-left:10px">4× is sharpest; 2× uses less VRAM</span><span class="right" id="m-hd-scale-val"></span></button>
+      <div class="label" style="margin-top:18px">CUSTOM TEXTURE PACK<span>PCSX2 FORMAT</span></div>
+      <button class="row" data-nav data-act="tp" id="m-tp" role="switch"><span class="sw" id="m-sw"><i></i></span><span><span class="nm" style="display:block">Use custom texture pack</span><span class="nt">Overrides built-in HD textures with PNG/DDS files in the pack folder.</span></span></button>
+      <div class="label" style="margin-top:14px"><label for="m-dir">PACK FOLDER</label></div>
       <div class="field"><input class="in" id="m-dir" data-nav data-act="savedir" spellcheck="false" autocomplete="off"><button class="btn" data-nav data-act="savedir">SAVE</button></div>
       <div class="nt msg">Leave it empty to use the "texture pack" folder beside the settings file.</div>
       <div id="m-list" style="margin-top:6px"></div>
-      <div class="actions"><button class="btn" data-nav data-act="open" data-what="texture_pack">OPEN FOLDER</button></div>
+      <div class="actions" style="margin-top:12px"><button class="btn" data-nav data-act="open" data-what="texture_pack">OPEN FOLDER</button></div>
     </div>
     <div class="foot"><div class="fl" id="m-foot"></div><div class="grow"></div><span data-hints="xo"></span></div>
   </section>
@@ -477,10 +481,12 @@ function renderTitle() {
   const play = $("#t-play");
   play.classList.toggle("dim", !S.ready);
   play.setAttribute("aria-disabled", String(!S.ready));
+  const hd = findRow("hd_textures"), hdOn = hd ? isOn(val(hd)) : true;
+  const hdSc = findRow("hd_texture_scale"), hdScale = hdSc ? val(hdSc).toUpperCase() : "4X";
   const tp = findRow("texture_pack"), tpOn = tp ? isOn(val(tp)) : true;
   const tag = $("#t-tag");
-  setText(tag, tpOn ? "ON" : "OFF");
-  tag.classList.toggle("off", !tpOn);
+  setText(tag, hdOn ? `HD ${hdScale}` : (tpOn && S.texture_pack.files > 0 ? "PACK" : "OFF"));
+  tag.classList.toggle("off", !hdOn && !(tpOn && S.texture_pack.files > 0));
 
   const rr = findRow("renderer"), rel = isRelease();
   setText($("#t-asm-sub"), rel ? "Disc image setup" : "Disc image and build");
@@ -589,7 +595,24 @@ function renderBuild() {
 
 function renderMods() {
   const tp = S.texture_pack, tpRow = findRow("texture_pack"), dirRow = allRows().find(r => r.kind === "path" && r.screen === "mods" && shownRow(r));
-  setText($("#m-where"), tp.exists ? `${tp.files} file${tp.files === 1 ? "" : "s"} found in the pack folder.` : "The pack folder doesn't exist yet. OPEN FOLDER creates it.");
+  const hdRow = findRow("hd_textures"), hdScaleRow = findRow("hd_texture_scale");
+  const hdOn = hdRow ? isOn(val(hdRow)) : true;
+  const hdScale = hdScaleRow ? val(hdScaleRow).toUpperCase() : "4X";
+  const hdEl = $("#m-hd"), hdScaleEl = $("#m-hd-scale");
+  hdEl.hidden = !hdRow;
+  if (hdRow) {
+    $("#m-hd-sw").classList.toggle("on", hdOn);
+    hdEl.setAttribute("aria-checked", String(hdOn));
+    hdEl.setAttribute("aria-disabled", String(S.settings.locked));
+    setText($("#m-hd-state"), hdOn ? `${hdScale} ON` : "OFF");
+  }
+  hdScaleEl.hidden = !hdScaleRow;
+  if (hdScaleRow) {
+    hdScaleEl.classList.toggle("wait", !hdOn);
+    hdScaleEl.setAttribute("aria-disabled", String(S.settings.locked || !hdOn));
+    setText($("#m-hd-scale-val"), hdScale);
+  }
+  setText($("#m-where"), tp.exists ? `${tp.files} custom pack file${tp.files === 1 ? "" : "s"} found.` : "No custom pack folder yet. OPEN FOLDER creates it.");
   const t = $("#m-tp");
   t.hidden = !tpRow;
   if (tpRow) {
@@ -607,7 +630,8 @@ function renderMods() {
     inp.nextElementSibling.setAttribute("aria-disabled", String(S.settings.locked));
   }
   setHTML($("#m-list"), `<div class="row ${tp.exists ? "done" : "wait"}"><div class="dot"></div><div class="nm" style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(tp.dir)}">${esc(tp.dir)}</div><div class="right">${tp.exists ? `${tp.files} FILE${tp.files === 1 ? "" : "S"}` : "NOT FOUND"}</div></div>`);
-  setText($("#m-foot"), tp.exists ? `${tp.files} file${tp.files === 1 ? "" : "s"} in the pack` : "No texture pack folder yet");
+  const hdLabel = hdOn ? `Built-in HD Texture Pack (${hdScale}) active` : "Built-in HD Texture Pack off";
+  setText($("#m-foot"), tp.exists && tp.files > 0 ? `${hdLabel} · ${tp.files} custom file${tp.files === 1 ? "" : "s"}` : hdLabel);
 }
 
 function selRow() {
@@ -771,6 +795,15 @@ const ACT = {
   },
   stop() { post("build/stop"); },
   open(el) { post("open", {what: el.dataset.what}); },
+  hd() {
+    const r = findRow("hd_textures");
+    if (r) setValue(r.key, isOn(val(r)) ? "off" : "on");
+  },
+  hdscale() {
+    const hd = findRow("hd_textures"), r = findRow("hd_texture_scale");
+    if (!r || (hd && !isOn(val(hd)))) return;
+    setValue(r.key, val(r) === "4x" ? "2x" : "4x");
+  },
   tp() {
     const r = findRow("texture_pack");
     if (r) setValue(r.key, isOn(val(r)) ? "off" : "on");

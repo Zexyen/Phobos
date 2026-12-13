@@ -108,10 +108,16 @@ class Validation(unittest.TestCase):
         ok(self.catalog, "bind.keyboard.game.cross", "LEFT SHIFT")
         ok(self.catalog, "bind.keyboard.game.l3", "NONE")
         ok(self.catalog, "texture_pack_dir", "/any/where")
+        ok(self.catalog, "hd_textures", "on")
+        ok(self.catalog, "hd_textures", "off")
+        ok(self.catalog, "hd_texture_scale", "2x")
+        ok(self.catalog, "hd_texture_scale", "4x")
         ok(self.catalog, "resolution", None)
         self.bad("nonsense", "1")
         self.bad(None, "1")
         self.bad("resolution", "7x")
+        self.bad("hd_textures", "maybe")
+        self.bad("hd_texture_scale", "8x")
         self.bad("resolution", 2)
         self.bad("master_volume", "105")
         self.bad("master_volume", "33")
@@ -141,10 +147,12 @@ class Validation(unittest.TestCase):
     def test_defaults_resets_a_tab_but_not_the_mods_rows(self):
         with tempfile.TemporaryDirectory() as root:
             launcher = make_launcher(root)
-            for key, value in (("antialiasing", "smaa"), ("texture_pack_dir", "/p"), ("vsync", "on")):
+            for key, value in (("antialiasing", "smaa"), ("hd_textures", "off"), ("hd_texture_scale", "2x"),
+                               ("texture_pack_dir", "/p"), ("vsync", "on")):
                 launcher.set_setting({"key": key, "value": value})
             values = launcher.defaults({"tab": "graphics"})["settings"]["values"]
-            self.assertEqual(values, {"texture_pack_dir": "/p", "vsync": "on"})
+            self.assertEqual(values, {"hd_textures": "off", "hd_texture_scale": "2x",
+                                      "texture_pack_dir": "/p", "vsync": "on"})
             with self.assertRaises(affogato.ApiError):
                 launcher.defaults({"tab": "nope"})
 
