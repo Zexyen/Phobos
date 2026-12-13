@@ -22,6 +22,7 @@
  */
 
 #include "cutscene_skip.h"
+#include "widescreen.h"
 
 #include "ps2host/host.h"
 #include "ps2host/memory.h"
@@ -148,6 +149,7 @@ void VsyncSwapOverride(lifted::Context& c) {
     if (ra != kRaMissionVsync) {
         // Left the single-player mission loop (menus, pause, loading, VS): clear state.
         ResetSkipState();
+        WidescreenOnFrame();
         F_0010A8B8(c);
         return;
     }
@@ -166,6 +168,7 @@ void VsyncSwapOverride(lifted::Context& c) {
             ps2host::StopRequested().load() || ps2host::WindowClosed()) {
             g_skipping = false;
             g_skip_frames = 0;
+            WidescreenOnFrame();
             F_0010A8B8(c);
             return;
         }
@@ -176,6 +179,7 @@ void VsyncSwapOverride(lifted::Context& c) {
         return;
     }
 
+    WidescreenOnFrame();
     F_0010A8B8(c);
 }
 
