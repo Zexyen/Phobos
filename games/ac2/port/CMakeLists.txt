@@ -43,4 +43,9 @@ ps2_add_port(ac2
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
             ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
-            ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp)
+            ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/fs.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/ads.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/sdr.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/syn.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/seq.cpp)
