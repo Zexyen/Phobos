@@ -1,6 +1,6 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center"><img src="docs/brand/patch/nest-program-phobos-patch-512.png" width="280" alt="Phobos, Nest Program mission patch"></p>
 
-# AC2Recomp
+# AC2Recomp (Phobos)
 
 A native PC port of *Armored Core 2* (PS2, NTSC-U, SLUS-200.14), built by
 static recompilation. The game's MIPS code is lifted to C++, checked against
@@ -79,6 +79,25 @@ that come out the same on every machine.
 > CD-ROM, file I/O, pad, GS field timing, IOP timers and a Linux build path in
 > `port.py`) that aren't upstream yet. Until they are, the `engine` submodule
 > as pinned won't build this port on its own.
+
+## Brand
+
+The project's codename is **Phobos**, mission 02 of the **Nest Program**, which
+aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
+
+- Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at
+  1024, 512, 256 and 64 px). `assets/icon.png` is the 256 px version.
+- Launcher mockup for the Affogato Launcher, themed to the game's UI: open
+  [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html)
+  in a browser. **Temporary:** a design mockup, not a shipped launcher.
+
+| Main menu | Build |
+|---|---|
+| ![Main menu](docs/brand/launcher-mockup/screen-title.jpg) | ![Build](docs/brand/launcher-mockup/screen-build.jpg) |
+| ![Disc setup](docs/brand/launcher-mockup/screen-setup.jpg) | ![Settings](docs/brand/launcher-mockup/screen-settings.jpg) |
+
+The mockup's fonts (Orbitron, Rajdhani) are under the SIL Open Font License,
+see [`docs/brand/fonts/`](docs/brand/fonts/).
 
 ## Credits
 
