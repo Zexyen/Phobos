@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import hashlib
 import hmac
 import http.server
 import json
@@ -47,7 +48,6 @@ STEPS = [
     ("extract", "Extract the PS2 executable", 1),
     ("analyze", "Analyze the executable", 8),
     ("names", "Name known functions", 3),
-    ("derive", "Derive C++", 25),
     ("lift", "Translate MIPS to C++", 40),
     ("compile", "Compile and link the port", 30),
 ]
@@ -154,9 +154,9 @@ def validate(catalog: dict, key, value) -> None:
 
 # ------------------------------------------------------------------ the disc
 
-def check_disc(path, executable: str) -> dict:
-    """The disc object for `path` (uncached): its boot executable compared with the game's."""
-    info = {"path": path, "status": "missing", "size": None, "boot": None, "region": None,
+def check_disc(path, executable: str, expected_sha256: str = None) -> dict:
+    """The disc object for `path` (uncached): its boot executable (and optional SHA-256) compared with the game's."""
+    info = {"path": path, "status": "missing", "size": None, "boot": None, "region": None, "sha256": None,
             "message": "Choose your disc image (.iso, or a .cue with its .bin)."}
     if not path:
         info["path"] = None
@@ -172,17 +172,29 @@ def check_disc(path, executable: str) -> dict:
                 cnf = iso.read_file(iso.find("SYSTEM.CNF")).decode("ascii", "replace")
             except FileNotFoundError:
                 return dict(info, status="wrong_disc", message="This isn't a PlayStation 2 disc: it has no SYSTEM.CNF.")
+            found = re.search(r"^\s*BOOT2\s*=\s*cdrom0:[\\/]*([^;\s]+)", cnf, re.IGNORECASE | re.MULTILINE)
+            if not found:
+                return dict(info, status="wrong_disc", message="This isn't a PlayStation 2 game disc (no BOOT2 line).")
+            boot = found.group(1)
+            info.update(boot=boot, region=REGIONS.get(boot[:4].upper()))
+            if boot.lower() != executable.lower():
+                return dict(info, status="wrong_disc",
+                            message="This is another game's disc (%s). The port needs %s." % (boot, executable))
+            if expected_sha256:
+                try:
+                    elf_data = iso.read_file(iso.find(boot))
+                except FileNotFoundError:
+                    return dict(info, status="wrong_disc",
+                                message="This disc names %s in SYSTEM.CNF, but the file is missing." % boot)
+                digest = hashlib.sha256(elf_data).hexdigest()
+                info["sha256"] = digest
+                if digest.lower() != expected_sha256.lower():
+                    return dict(info, status="bad_hash",
+                                message="This %s image's checksum doesn't match (bad dump or unsupported revision; "
+                                        "got %s...)." % (boot, digest[:12]))
     except Exception:  # anything the reader raises on a file that isn't a disc image
         hint = " A CHD has to be converted to .iso first (chdman extractdvd)." if path.lower().endswith(".chd") else ""
         return dict(info, status="unreadable", message="This file isn't a disc image the launcher can read." + hint)
-    found = re.search(r"^\s*BOOT2\s*=\s*cdrom0:[\\/]*([^;\s]+)", cnf, re.IGNORECASE | re.MULTILINE)
-    if not found:
-        return dict(info, status="wrong_disc", message="This isn't a PlayStation 2 game disc (no BOOT2 line).")
-    boot = found.group(1)
-    info.update(boot=boot, region=REGIONS.get(boot[:4].upper()))
-    if boot.lower() != executable.lower():
-        return dict(info, status="wrong_disc",
-                    message="This is another game's disc (%s). The port needs %s." % (boot, executable))
     return dict(info, status="verified", message="Verified: %s%s." % (boot, " (%s)" % info["region"] if info["region"] else ""))
 
 
@@ -296,10 +308,14 @@ def pick_file(title: str):
 # ------------------------------------------------------------------ the launcher
 
 class Launcher:
-    def __init__(self, repo: str = REPO, game_dir: str = None, exe: str = None):
+    def __init__(self, repo: str = REPO, game_dir: str = None, exe: str = None,
+                 release: bool = None, verify_lift: bool = False):
         self.repo = os.path.abspath(repo)
         self.game_dir = os.path.abspath(game_dir or os.path.join(self.repo, "games", "ac2"))
         self.target = os.path.basename(self.game_dir)
+        self.release = (not os.path.isfile(os.path.join(self.repo, "engine", "tools", "port.py"))
+                        if release is None else bool(release))
+        self.verify_lift = bool(verify_lift)
         self.exe = exe or os.path.join(self.game_dir, "build", "port", "cmake",
                                        self.target + (".exe" if PLATFORM == "windows" else ""))
         self.ui = os.path.join(HERE, "ui")
@@ -373,7 +389,7 @@ class Launcher:
             key = None
         if key and key in self.disc_cache:
             return dict(self.disc_cache[key])
-        info = check_disc(path, self.game["executable"])
+        info = check_disc(path, self.game["executable"], self.game.get("executable_sha256"))
         if key:
             self.disc_cache[key] = info
         return dict(info)
@@ -463,6 +479,7 @@ class Launcher:
         files = self.texture_files(texture_dir)
         build = self.build_object(disc)
         return {
+            "mode": "release" if self.release else "dev",
             "game": {"title": self.game.get("title", self.target), "version": self.game.get("version", ""),
                      "executable": self.game["executable"], "codename": "PHOBOS"},
             "platform": PLATFORM,
@@ -526,17 +543,21 @@ class Launcher:
     def commands(self, disc: str) -> dict:
         tools = os.path.join(self.repo, "engine", "tools")
         py, game = sys.executable, self.game_dir
+        lift_args = ([py, os.path.join(tools, "lift.py"), "--game", game, "--no-verify", "--emit"]
+                     if not self.verify_lift and self.game.get("executable_sha256")
+                     else [py, os.path.join(tools, "lift.py"), "--game", game, "--structure", "--emit", "--csv"])
         return {
             "extract": [py, os.path.join(tools, "isotool.py"), "extract", disc, self.game["executable"],
                         "-o", os.path.join(game, self.game.get("extracted", "extracted"))],
             "analyze": [py, os.path.join(tools, "analyze.py"), "--game", game],
             "names": [py, os.path.join(tools, "signatures.py"), "--game", game, "name"],
-            "derive": [py, os.path.join(tools, "derive.py"), "--game", game, "--emit", "--csv"],
-            "lift": [py, os.path.join(tools, "lift.py"), "--game", game, "--structure", "--emit", "--csv"],
+            "lift": lift_args,
             "compile": [py, os.path.join(tools, "port.py"), "--game", game, "build"],
         }
 
     def start_build(self, body: dict) -> dict:
+        if self.release:
+            raise ApiError(409, "This is a prebuilt release; building is not needed.")
         start = body.get("from", "start")
         if start not in ("start", "resume"):
             raise ApiError(400, "Start the build from \"start\" or \"resume\".")
@@ -615,7 +636,8 @@ class Launcher:
                 self._line("--- %s" % name, log)
                 try:
                     if step_id == "disc":
-                        checked = check_disc(disc["path"], self.game["executable"])
+                        checked = check_disc(disc["path"], self.game["executable"],
+                                             self.game.get("executable_sha256"))
                         self._line(checked["message"], log)
                         code = 0 if checked["status"] == "verified" else 1
                         why = None if code == 0 else checked["message"]
@@ -840,10 +862,16 @@ def find_browser():
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--game", default=os.path.join(REPO, "games", "ac2"), help="the game's directory")
+    parser.add_argument("--exe", default=None, help="path to the prebuilt or built game executable")
+    parser.add_argument("--release", action="store_true",
+                        help="run in release mode (prebuilt binary: disc setup, settings and launch only)")
+    parser.add_argument("--verify", action="store_true",
+                        help="run full differential verification and structuring during lift.py")
     parser.add_argument("--port", type=int, default=0, help="the port to listen on (0: any free one)")
     parser.add_argument("--no-window", action="store_true", help="don't open a browser window")
     args = parser.parse_args(argv)
-    launcher = Launcher(game_dir=args.game)
+    launcher = Launcher(game_dir=args.game, exe=args.exe,
+                        release=True if args.release else None, verify_lift=args.verify)
     server = make_server(launcher, args.port)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print("Affogato Launcher: %s" % url, flush=True)

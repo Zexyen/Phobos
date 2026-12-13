@@ -226,7 +226,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
     <div class="brand"><img src="/icon.png" alt=""><div><div class="bt" id="t-code">PHOBOS</div><div class="ver" id="t-ver"></div></div></div>
     <nav class="menu" aria-label="Main menu">
       <button class="mi" data-nav data-act="play" id="t-play"><span class="num">01</span><span><span class="k" style="display:block">SORTIE</span><span class="s">Play the game</span></span></button>
-      <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s">Disc image and build</span></span></button>
+      <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s" id="t-asm-sub">Disc image and build</span></span></button>
       <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Texture pack</span></span><span class="tag" id="t-tag"></span></button>
       <button class="mi" data-nav data-act="go" data-to="settings"><span class="num">04</span><span><span class="k" style="display:block">SYSTEM</span><span class="s">Display, graphics, controls</span></span></button>
       <button class="mi" data-nav data-act="exit"><span class="num">05</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
@@ -244,7 +244,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
         </div>
       </div>
     </div>
-    <div class="foot"><div class="fl">Build from your own disc · nothing is downloaded</div><div class="grow"></div><span data-hints="x"></span></div>
+    <div class="foot"><div class="fl" id="t-foot">Build from your own disc · nothing is downloaded</div><div class="grow"></div><span data-hints="x"></span></div>
   </section>
 
   <!-- ================= SETUP ================= -->
@@ -255,7 +255,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
       <h2>SELECT YOUR DISC</h2>
       <div class="rule"></div>
       <p>Choose the <em>ISO</em> you dumped from your own PlayStation 2 disc. Nothing is downloaded or sent anywhere.</p>
-      <p>The launcher turns the game's code into a native program on this PC. You only need to do this once.</p>
+      <p id="s-lead-note">The launcher turns the game's code into a native program on this PC. You only need to do this once.</p>
     </div>
     <div class="panel main" style="padding:24px 26px">
       <div class="label"><label for="s-path">DISC IMAGE</label><span id="s-want"></span></div>
@@ -263,7 +263,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
       <div style="margin-top:8px" id="s-list"></div>
       <div class="actions" id="s-act"></div>
     </div>
-    <div class="foot"><div class="fl">Stop any time, the next build picks up from the last finished step</div><div class="grow"></div><span data-hints="xo"></span></div>
+    <div class="foot"><div class="fl" id="s-foot">Stop any time, the next build picks up from the last finished step</div><div class="grow"></div><span data-hints="xo"></span></div>
   </section>
 
   <!-- ================= BUILD ================= -->
@@ -402,7 +402,8 @@ const tabs = () => S.catalog.tabs.map(t => ({...t, rows: t.rows.filter(r => show
 const curTab = () => { const t = tabs(); tab = Math.max(0, Math.min(tab, t.length - 1)); return t[tab]; };
 
 // ---------------------------------------------------------------- what to do next
-const DISC_WORD = {verified: "VERIFIED", missing: "NOT SET", not_found: "NOT FOUND", wrong_disc: "WRONG DISC", unreadable: "UNREADABLE"};
+const DISC_WORD = {verified: "VERIFIED", bad_hash: "BAD DUMP", missing: "NOT SET", not_found: "NOT FOUND", wrong_disc: "WRONG DISC", unreadable: "UNREADABLE"};
+const isRelease = () => S && S.mode === "release";
 function buildPhase(b) {
   if (b.running) return "running";
   if (b.error) return "failed";
@@ -416,6 +417,10 @@ function nextStep() {        // one plain sentence for the title screen's band
   if (ph === "running") return {text: `Building the port: ${b.steps[b.current]?.name ?? "working"}.`};
   if (d.status === "missing") return {text: "Choose your disc image in ASSEMBLY to get started."};
   if (d.status !== "verified") return {text: d.message || "The disc image can't be used. Choose it again in ASSEMBLY.", bad: true};
+  if (isRelease()) {
+    if (!b.exists) return {text: "The game executable is missing from this release folder.", bad: true};
+    return {text: "Ready for sortie. Your disc image is verified."};
+  }
   if (ph === "failed") return {text: "The last build failed. Open ASSEMBLY to see the log and try again.", bad: true};
   if (!b.exists) return {text: "The disc checks out. Build the port in ASSEMBLY."};
   return {text: "Ready for sortie. The port is built and the disc is verified."};
@@ -429,9 +434,10 @@ function bandFor() {
   if (screen === "title") return nextStep();
   if (screen === "setup") {
     if (ph === "running") return {text: "A build is running. Open it with VIEW BUILD."};
-    if (S.game_running) return {text: "The game is running. Close it to build again."};
+    if (S.game_running) return {text: isRelease() ? "The game is running. Close it before changing the disc." : "The game is running. Close it to build again."};
     if (d.status === "missing") return {text: "Choose the disc image, then check it."};
     if (d.status !== "verified") return {text: d.message || "The disc image can't be used.", bad: true};
+    if (isRelease()) return {text: b.exists ? "The disc checks out. Return to the main menu to play." : "The game executable is missing from this release folder.", bad: !b.exists};
     return {text: b.exists ? "The disc checks out and the port is built."
       : ph === "partial" || ph === "stopped" ? "The disc checks out. Resume the build from the last finished step."
       : "The disc checks out. Start the build to make the native port."};
@@ -476,15 +482,19 @@ function renderTitle() {
   setText(tag, tpOn ? "ON" : "OFF");
   tag.classList.toggle("off", !tpOn);
 
-  const rr = findRow("renderer");
-  const buildWord = b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"];
+  const rr = findRow("renderer"), rel = isRelease();
+  setText($("#t-asm-sub"), rel ? "Disc image setup" : "Disc image and build");
+  setText($("#t-foot"), rel ? "Requires your own disc image · no game assets included" : "Build from your own disc · nothing is downloaded");
+  const buildWord = rel
+    ? (b.exists ? [`v${S.game.version} READY`, "ok"] : ["MISSING", "bad"])
+    : (b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"]);
   setHTML($("#t-stat"),
     `<tr><td>Disc image</td><td class="${d.status === "verified" ? "ok" : d.status === "missing" ? "warn" : "bad"}">${DISC_WORD[d.status] || esc(d.status)}</td></tr>` +
     `<tr><td>Region</td><td>${esc(d.region || "—")}</td></tr>` +
     `<tr><td>Native build</td><td class="${buildWord[1]}">${esc(buildWord[0])}</td></tr>` +
     `<tr><td>Renderer</td><td>${esc((rr ? vlabel(rr) : S.settings.values.renderer ?? "auto").toUpperCase())}</td></tr>`);
 
-  const pill = S.game_running ? ["Game running", "live"] : b.running ? ["Building", "warn"] : S.ready ? ["System ready", ""] : d.status !== "verified" ? ["Disc needed", "bad"] : ["Build needed", "warn"];
+  const pill = S.game_running ? ["Game running", "live"] : b.running ? ["Building", "warn"] : S.ready ? ["System ready", ""] : d.status !== "verified" ? ["Disc needed", "bad"] : [rel ? "Binary missing" : "Build needed", rel ? "bad" : "warn"];
   const p = $("#t-pill");
   p.className = "pill " + pill[1];
   setText(p.lastChild, pill[0]);
@@ -518,8 +528,14 @@ function buildButtons(b, d) {
 }
 
 function renderSetup() {
-  const d = S.disc, b = S.build;
+  const d = S.disc, b = S.build, rel = isRelease();
   setText($("#s-want"), `${S.game.title.toUpperCase()} · ${S.game.executable}`);
+  setText($("#s-lead-note"), rel
+    ? "The port reads all game data directly from your disc image. Your choice is saved in pc_settings.ini."
+    : "The launcher turns the game's code into a native program on this PC. You only need to do this once.");
+  setText($("#s-foot"), rel
+    ? "The disc path is saved in pc_settings.ini beside the executable"
+    : "Stop any time, the next build picks up from the last finished step");
   const inp = $("#s-path");
   if (document.activeElement !== inp && !dirty.path && inp.value !== (d.path || "")) { inp.value = d.path || ""; inp.scrollLeft = inp.scrollWidth; }     // (the file name in view)
   const exe = S.game.executable.toUpperCase();
@@ -527,12 +543,19 @@ function renderSetup() {
   const found = d.size != null ? "done" : d.status === "not_found" ? "fail" : "wait";
   const boot = !d.boot ? "wait" : d.boot.toUpperCase() === exe ? "done" : "fail";
   const reg = !d.region ? "wait" : boot === "done" ? "done" : "";
+  const hashRow = d.sha256
+    ? `<div class="row ${d.status === "verified" ? "done" : "fail"}"><div class="dot"></div><div class="nm">Executable checksum (SHA-256)</div><div class="right">${esc(d.sha256.slice(0, 12))}…</div></div>`
+    : "";
   setHTML($("#s-list"),
     `<div class="row ${found}"><div class="dot"></div><div class="nm">Disc image found</div><div class="right">${esc(size)}</div></div>` +
     `<div class="row ${boot}"><div class="dot"></div><div class="nm">PlayStation 2 boot executable</div><div class="right">${esc(d.boot || "—")}</div></div>` +
     `<div class="row ${reg}"><div class="dot"></div><div class="nm">Region</div><div class="right">${esc(d.region || "—")}</div></div>` +
+    hashRow +
     (d.message ? `<div class="nt msg">${esc(d.message)}</div>` : ""));
-  setHTML($("#s-act"), b.running ? `<button class="btn primary" data-nav data-act="go" data-to="build">VIEW BUILD</button>` : buildButtons(b, d));
+  const act = rel
+    ? (d.status === "verified" && b.exists ? `<button class="btn primary" data-nav data-act="go" data-to="title">READY FOR SORTIE</button>` : "")
+    : (b.running ? `<button class="btn primary" data-nav data-act="go" data-to="build">VIEW BUILD</button>` : buildButtons(b, d));
+  setHTML($("#s-act"), act);
 }
 
 function renderBuild() {
