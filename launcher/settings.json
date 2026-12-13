@@ -30,6 +30,27 @@
      "help": "The resolution the game is drawn at. Higher is sharper and costs more GPU; 6x is 4K."
     },
     {
+     "key": "frame_rate",
+     "label": "Frame rate",
+     "kind": "choice",
+     "values": [
+      "60",
+      "120",
+      "144",
+      "display",
+      "unlocked"
+     ],
+     "labels": [
+      "60 (Original)",
+      "120",
+      "144",
+      "Display",
+      "Unlocked"
+     ],
+     "default": "60",
+     "help": "Target pictures a second during gameplay. Simulation and physics stay at 60 Hz; Unlocked removes the frame cap."
+    },
+    {
      "key": "aspect",
      "label": "Aspect ratio",
      "kind": "choice",

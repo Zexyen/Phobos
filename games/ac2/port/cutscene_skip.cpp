@@ -22,6 +22,7 @@
  */
 
 #include "cutscene_skip.h"
+#include "high_fps.h"
 #include "widescreen.h"
 
 #include "ps2host/host.h"
@@ -148,6 +149,7 @@ void VsyncSwapOverride(lifted::Context& c) {
     const u32 ra = u32(c.r[31]);
     if (ra != kRaMissionVsync) {
         // Left the single-player mission loop (menus, pause, loading, VS): clear state.
+        HighFpsOnVsyncSwap(c, false, false);
         ResetSkipState();
         WidescreenOnFrame();
         F_0010A8B8(c);
@@ -158,6 +160,7 @@ void VsyncSwapOverride(lifted::Context& c) {
     if (g_skip_requested) {
         g_skip_requested = false;
         if (IsCutsceneActive(mem)) {
+            HighFpsOnCutsceneSkipStart();
             g_skipping = true;
             g_skip_frames = 0;
         }
@@ -168,8 +171,10 @@ void VsyncSwapOverride(lifted::Context& c) {
             ps2host::StopRequested().load() || ps2host::WindowClosed()) {
             g_skipping = false;
             g_skip_frames = 0;
+            HighFpsOnVsyncSwap(c, true, false);
             WidescreenOnFrame();
             F_0010A8B8(c);
+            HighFpsAfterVsyncSwap(c, true, false);
             return;
         }
         ++g_skip_frames;
@@ -179,8 +184,10 @@ void VsyncSwapOverride(lifted::Context& c) {
         return;
     }
 
+    HighFpsOnVsyncSwap(c, true, false);
     WidescreenOnFrame();
     F_0010A8B8(c);
+    HighFpsAfterVsyncSwap(c, true, false);
 }
 
 void GsSetupOverride(lifted::Context& c) {
@@ -198,7 +205,7 @@ void TerrainBuildOverride(lifted::Context& c) {
 }
 
 void PadUpdateOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionPadUpdate) return;
+    if ((g_skipping || HighFpsShouldSkipStep()) && u32(c.r[31]) == kRaMissionPadUpdate) return;
     F_00277438(c);
 }
 
@@ -208,7 +215,7 @@ void PauseCheckOverride(lifted::Context& c) {
         return;
     }
 
-    if (g_skipping) {
+    if (g_skipping || HighFpsShouldSkipStep()) {
         c.r[2] = 0ull;
         return;
     }
@@ -244,17 +251,22 @@ void PauseCheckOverride(lifted::Context& c) {
 }
 
 void SoundTickOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionSoundTick) return;
+    if ((g_skipping || HighFpsShouldSkipStep()) && u32(c.r[31]) == kRaMissionSoundTick) return;
     F_00196F38(c);
 }
 
 void BgmPollOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionBgmPoll) return;
+    if ((g_skipping || HighFpsShouldSkipStep()) && u32(c.r[31]) == kRaMissionBgmPoll) return;
     F_00197748(c);
 }
 
 void SceneRenderOverride(lifted::Context& c) {
-    if (!g_skipping || u32(c.r[31]) != kRaMissionSceneRender) {
+    if (u32(c.r[31]) != kRaMissionSceneRender) {
+        F_0012B600(c);
+        return;
+    }
+    if (!g_skipping) {
+        if (HighFpsOnSceneRender(c)) return;
         F_0012B600(c);
         return;
     }
@@ -287,12 +299,18 @@ void SceneRenderOverride(lifted::Context& c) {
 }
 
 void HudRenderOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionHudRender) return;
+    if (u32(c.r[31]) == kRaMissionHudRender) {
+        if (g_skipping) return;
+        if (HighFpsOnHudRender(c)) return;
+    }
     F_00115078(c);
 }
 
 void MsgRenderOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionMsgRender) return;
+    if (u32(c.r[31]) == kRaMissionMsgRender) {
+        if (g_skipping) return;
+        if (HighFpsOnMsgRender(c)) return;
+    }
     F_00199AF8(c);
 }
 
