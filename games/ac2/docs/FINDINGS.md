@@ -68,3 +68,30 @@ enters through `F_00138AB8(player, buttons)`.
   sticks or digital buttons, and rotates `cam->prev_eye` around
   `prev_target - (0, height_off, 0)` by `(dyaw, dpitch)` in mode 0 so AC2 keeps
   its translational smoothing and wall raycast with zero angular lag.
+
+## Button Prompts & Key Assign UI
+
+- Menu button icons across all AC2 menus (Difficulty, Pilot Name, Garage,
+  Assembly, Shop, Optional Parts, Color/Emblem Editor, Depository, Mail, Arena,
+  System, Option, Key Assign, VS) come from a single 64x64 PSMT4 sprite sheet
+  (`54d45c3933f86c95-3501a0753e54416f-00001994`), laid out as a 4x4 grid of
+  16x16 cells:
+  - Row 0 (`y = 0..16`): Cross, Circle, Triangle, Square
+  - Row 1 (`y = 16..32`): L1, L2, R1, R2
+  - Row 2 (`y = 32..48`): D-Pad Up, Down, Left, Right
+  - Row 3 (`y = 48..64`): palette strip (not drawn)
+- Both header bar prompt widgets (`0x00229E60`, reading table `0x00425FA8` and
+  sprite descriptors `0x00426328`, entries 5/6/7/8/44/53) and inline `0x8E 0xBx`
+  text prompt escapes sample this atlas.
+- The Key Assign screen (`F_00262520`) draws its 14 button-name labels via a
+  pointer table at `0x00428138..0x0042816C` referencing 14 8-byte C-string
+  slots at `0x00441080` down to `0x00441018` (Up, Down, Left, Right, L1, R1,
+  L2, R2, Circle, Cross, Triangle, Square, L3, R3), rendered by `F_00249698`
+  with menu font `e2c555095d413d0` using the 47-entry glyph table at
+  `0x00427210` (`A-Z`, `0-9`, `a..d` arrows, `e..h` PS face shapes, `/`, `%`,
+  `-`, plus space; `F_00249698` loops infinitely on any character outside that
+  table, so `port/prompts.cpp` sanitizes all labels to that exact set).
+- `port/prompts.cpp` dynamically overrides the 64x64 atlas (at 8x = 512x512 via
+  `ps2host::prompt_art` + `texture_pack::SetOverride`) and updates the 14 Key
+  Assign strings for PlayStation, Xbox, Nintendo Switch, and live-rebindable
+  Keyboard keycaps, with automatic input-device detection (`button_prompts=auto`).
