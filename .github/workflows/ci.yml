@@ -17,7 +17,9 @@ concurrency:
 jobs:
   python-and-rust:
     name: Python, Launcher & Rust (derive_core / ee_core)
-    runs-on: [self-hosted, linux, x64, proxmox]
+    # Pull requests run on GitHub's runners: the repo is public, and the Proxmox pool never takes a
+    # fork's runs (gh-runner-pool PUBLIC_REPOS). Pushes to main and manual runs use the pool.
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["self-hosted", "linux", "x64", "proxmox"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -62,7 +64,9 @@ jobs:
 
   host-and-gpu-tests:
     name: Native C++ Host & GPU Tests (Linux)
-    runs-on: [self-hosted, linux, x64, proxmox]
+    # Pull requests run on GitHub's runners: the repo is public, and the Proxmox pool never takes a
+    # fork's runs (gh-runner-pool PUBLIC_REPOS). Pushes to main and manual runs use the pool.
+    runs-on: ${{ github.event_name == 'pull_request' && fromJSON('["ubuntu-24.04"]') || fromJSON('["self-hosted", "linux", "x64", "proxmox"]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4

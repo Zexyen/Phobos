@@ -208,9 +208,13 @@ jobs:
 
           # Verdicts from earlier runs: lift.py then verifies only functions whose
           # text or environment changed. Keys are hashes, so no game code is kept.
-          if [ -f "${HOME}/.local/share/ac2-ci/verdicts.json" ]; then
-            cp -f "${HOME}/.local/share/ac2-ci/verdicts.json" games/ac2/build/verdicts.json
-            echo "Loaded remembered verdicts"
+          # /var/cache/gh-runner is the Proxmox pool's per-repo cache, which outlives
+          # its one-job containers; elsewhere the runner's own home.
+          CACHE=/var/cache/gh-runner
+          [ -d "${CACHE}" ] || CACHE="${HOME}/.local/share/ac2-ci"
+          if [ -f "${CACHE}/verdicts.json" ]; then
+            cp -f "${CACHE}/verdicts.json" games/ac2/build/verdicts.json
+            echo "Loaded remembered verdicts from ${CACHE}"
           fi
 
       - name: Analyze and lift AC2 executable
@@ -233,10 +237,14 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
+          CACHE=/var/cache/gh-runner
+          [ -d "${CACHE}" ] || CACHE="${HOME}/.local/share/ac2-ci"
           if [ -f games/ac2/build/verdicts.json ]; then
-            mkdir -p "${HOME}/.local/share/ac2-ci"
-            cp -f games/ac2/build/verdicts.json "${HOME}/.local/share/ac2-ci/verdicts.json.tmp"
-            mv -f "${HOME}/.local/share/ac2-ci/verdicts.json.tmp" "${HOME}/.local/share/ac2-ci/verdicts.json"
+            mkdir -p "${CACHE}"
+            # whole or not at all: other jobs of the repo share the pool's cache
+            cp -f games/ac2/build/verdicts.json "${CACHE}/verdicts.json.tmp.$$"
+            mv -f "${CACHE}/verdicts.json.tmp.$$" "${CACHE}/verdicts.json"
+            echo "Kept $(du -h "${CACHE}/verdicts.json" | cut -f1) of verdicts in ${CACHE}"
           fi
 
       - name: Build and package Linux x64
