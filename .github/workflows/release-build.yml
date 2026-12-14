@@ -120,7 +120,7 @@ jobs:
       - name: Install build prerequisites
         run: |
           set -euo pipefail
-          PKGS=(python3 python3-pil file desktop-file-utils)
+          PKGS=(python3 python3-dev python3-pil file desktop-file-utils)
           if [ "${{ steps.cfg.outputs.windows_zip }}" = "true" ]; then
             PKGS+=(clang lld llvm cmake ninja-build)
           fi
@@ -145,6 +145,12 @@ jobs:
             rm -f /tmp/glslang.tar.gz
             echo "PS2_HOST_GLSLANG=/opt/glslang/bin/glslang" >> "$GITHUB_ENV"
           fi
+
+      # The lift verifies in ee_core, the interpreter's native run loop; without it
+      # verification runs in pure Python and takes hours instead of minutes.
+      - name: Set up Rust
+        if: steps.cfg.outputs.verify_lift == 'true'
+        uses: dtolnay/rust-toolchain@stable
 
       - name: Stage and verify SLUS_200.14 from self-hosted runner
         run: |
@@ -223,9 +229,7 @@ jobs:
           python3 engine/tools/analyze.py --game games/ac2
           python3 engine/tools/signatures.py --game games/ac2 name
           if [ "${{ steps.cfg.outputs.verify_lift }}" = "true" ]; then
-            if command -v cargo >/dev/null 2>&1; then
-              python3 engine/tools/build_native.py ee_core || true
-            fi
+            python3 engine/tools/build_native.py ee_core
             python3 engine/tools/lift.py --game games/ac2 --structure --emit --csv
           else
             python3 engine/tools/lift.py --game games/ac2 --no-verify --emit
