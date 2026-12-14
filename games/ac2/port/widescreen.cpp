@@ -96,6 +96,14 @@ extern void F_00106B40(lifted::Context& c);
 extern void F_0019EDE0(lifted::Context& c);
 extern void F_00269500(lifted::Context& c);
 
+// HUD 256x256 ST sprite emitters (/255.0f UV divisor + CLAMP=REPEAT fix)
+// and menu header text emitter (u1 = u0 + w + 1 bleed fix).
+extern void F_001144A0(lifted::Context& c);
+extern void F_001146D8(lifted::Context& c);
+extern void F_00114800(lifted::Context& c);
+extern void F_00114A98(lifted::Context& c);
+extern void F_00232B90(lifted::Context& c);
+
 // 34 HUD slot draw handlers (table at 0x003C2AA0).
 extern void F_00115CA8(lifted::Context& c);
 extern void F_001160E0(lifted::Context& c);
@@ -192,6 +200,12 @@ constexpr u32 kAddrTitleLoop = 0x00107410u;
 constexpr u32 kAddrTitleMenu = 0x00106B40u;
 constexpr u32 kAddrSplashBlit = 0x0019EDE0u;
 constexpr u32 kAddrFmvPlay = 0x00269500u;
+
+constexpr u32 kAddrHudSprite44A0 = 0x001144A0u;
+constexpr u32 kAddrHudTexSetup = 0x001146D8u;
+constexpr u32 kAddrHudGlyph4800 = 0x00114800u;
+constexpr u32 kAddrHudGlyph4A98 = 0x00114A98u;
+constexpr u32 kAddrMenuHeaderText = 0x00232B90u;
 
 // Context IDs for ps2host::hud keys ("hud.<context>.<object>.<cell>").
 constexpr u32 kCtxHud = 0x00115078u;
@@ -544,6 +558,118 @@ struct DrawScope {
 
 DrawScope g_scope{};
 int g_vs_split_depth = 0;
+int g_hud_clamp_depth = 0;
+int g_menu_header_text_depth = 0;
+
+bool HudTexDims(u64 tex0, float& w, float& h) {
+    const u32 tw = u32((tex0 >> 26) & 0xFu);
+    const u32 th = u32((tex0 >> 30) & 0xFu);
+    if (tw < 4u || tw > 10u || th < 4u || th > 10u) return false;
+    w = float(1u << tw);
+    h = float(1u << th);
+    return true;
+}
+
+bool IsTex256x256(u64 tex0) {
+    return ((tex0 >> 26) & 0xFu) == 8u && ((tex0 >> 30) & 0xFu) == 8u;
+}
+
+// AC2's HUD sprite emitters divide integer texel coordinates [0..W] x [0..H] by
+// (W-1, H-1) instead of (W, H) (e.g. 255.0f on 256x256 HUD sheets and 255/127
+// on the 256x128 radar backdrop), shifting UVs up to +1.0 full texel (skipping
+// the top row of small ammo digits at y=248, wrapping 256/255=1.0039 to row 0,
+// and pushing the radar backdrop past row 87 into row 88). Rescaling by
+// ((W-1)/W, (H-1)/H) restores exact texel alignment.
+constexpr float kHudStFix = 255.0f / 256.0f;
+
+void FixHudSpriteStPacket(u32 packet_addr) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    constexpr u32 kOffsets[4] = {0x10u, 0x14u, 0x40u, 0x44u};
+    for (u32 off : kOffsets) {
+        const float v = BitsToFloat(u32(mem.Read(packet_addr + off, 4)));
+        if (v >= 0.0f && v <= 1.01f) {
+            mem.Write(packet_addr + off, FloatToBits(v * kHudStFix), 4);
+        }
+    }
+}
+
+void FixHudClampInStream(u32* words, u32 word_count) {
+    if (word_count < 4) return;
+    const u32 qwords = word_count / 4;
+    u32 qi = 0;
+    while (qi < qwords) {
+        u32* tag_w = words + qi * 4;
+        const u64 tag_lo = u64(tag_w[0]) | (u64(tag_w[1]) << 32);
+        const u64 tag_hi = u64(tag_w[2]) | (u64(tag_w[3]) << 32);
+        ++qi;
+        const u32 nloop = u32(tag_lo & 0x7FFFu);
+        const u32 flg = u32((tag_lo >> 58) & 3u);
+        u32 nreg = u32((tag_lo >> 60) & 0xFu);
+        if (nreg == 0) nreg = 16;
+        if (nloop == 0) continue;
+        if (flg == 2 || flg == 3) {
+            qi += nloop;
+            continue;
+        }
+        if (flg == 0) {
+            if (qi + nloop * nreg > qwords) break;
+            for (u32 l = 0; l < nloop; ++l) {
+                for (u32 r = 0; r < nreg; ++r) {
+                    u32* qw = words + qi * 4;
+                    ++qi;
+                    const u32 reg = u32((tag_hi >> (4 * r)) & 0xFu);
+                    if (reg == 0xEu && (qw[2] & 0xFFu) == 0x08u && qw[0] == 0u && qw[1] == 0u) {
+                        // CLAMP_1 = 0 (REPEAT) -> 5 (CLAMP both S and T).
+                        qw[0] = 5u;
+                    }
+                }
+            }
+        } else if (flg == 1) {
+            qi += (nloop * nreg + 1) / 2;
+        }
+    }
+}
+
+// F_00232B90 (menu header/label text, e.g. LIST CHANGE / SELECT / EXIT) sets
+// u1 = u0 + glyph_width + 1, bleeding 1 texel into the neighboring glyph in the
+// menu font atlas (visible as vertical cyan bars after T and E at >1x or 16:9).
+void FixMenuHeaderTextUvs(u32* words, u32 word_count) {
+    if (word_count < 4) return;
+    const u32 qwords = word_count / 4;
+    u32 qi = 0;
+    while (qi < qwords) {
+        u32* tag_w = words + qi * 4;
+        const u64 tag_lo = u64(tag_w[0]) | (u64(tag_w[1]) << 32);
+        const u64 tag_hi = u64(tag_w[2]) | (u64(tag_w[3]) << 32);
+        ++qi;
+        const u32 nloop = u32(tag_lo & 0x7FFFu);
+        const u32 flg = u32((tag_lo >> 58) & 3u);
+        u32 nreg = u32((tag_lo >> 60) & 0xFu);
+        if (nreg == 0) nreg = 16;
+        if (nloop == 0) continue;
+        if (flg == 2 || flg == 3) {
+            qi += nloop;
+            continue;
+        }
+        if (flg == 0) {
+            if (qi + nloop * nreg > qwords) break;
+            if (nreg == 3 && (tag_hi & 0xFFFu) == 0x513u && (nloop & 1u) == 0u) {
+                for (u32 l = 0; l < nloop; l += 2) {
+                    u32* uv0 = words + (qi + l * 3u) * 4u;
+                    u32* uv1 = words + (qi + (l + 1u) * 3u) * 4u;
+                    const u32 u0 = uv0[0] & 0x3FFFu;
+                    const u32 u1 = uv1[0] & 0x3FFFu;
+                    if (u1 > u0 + 16u) {
+                        uv1[0] = (uv1[0] & ~0x3FFFu) | (u1 - 16u);
+                    }
+                }
+            }
+            qi += nloop * nreg;
+        } else if (flg == 1) {
+            qi += (nloop * nreg + 1) / 2;
+        }
+    }
+}
 
 struct ScopedDraw {
     DrawScope prev;
@@ -1232,12 +1358,81 @@ void PauseDrawOverride(lifted::Context& c) {
     F_001036E0(c);
 }
 
+void HudSprite44A0Override(lifted::Context& c) {
+    const u64 tex0 = c.r[6];
+    const u32 st_ptr = u32(c.r[7]);
+    float tw = 0.0f, th = 0.0f;
+    const bool fix = HudTexDims(tex0, tw, th) && st_ptr != 0u;
+    u32 saved[4] = {};
+    bool patched = false;
+    if (fix) {
+        const float s_fix = (tw - 1.0f) / tw;
+        const float t_fix = (th - 1.0f) / th;
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        bool in_unit = true;
+        for (int i = 0; i < 4; ++i) {
+            saved[i] = u32(mem.Read(st_ptr + u32(i * 4), 4));
+            const float f = BitsToFloat(saved[i]);
+            if (!(f >= 0.0f && f <= 1.01f)) in_unit = false;
+        }
+        if (in_unit) {
+            for (int i = 0; i < 4; ++i) {
+                const float scale = (i & 1) ? t_fix : s_fix;
+                mem.Write(st_ptr + u32(i * 4), FloatToBits(BitsToFloat(saved[i]) * scale), 4);
+            }
+            patched = true;
+        }
+        ++g_hud_clamp_depth;
+    }
+    F_001144A0(c);
+    if (fix) --g_hud_clamp_depth;
+    if (patched) {
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        for (int i = 0; i < 4; ++i) mem.Write(st_ptr + u32(i * 4), saved[i], 4);
+    }
+}
+
+void HudTexSetupOverride(lifted::Context& c) {
+    const u64 tex0 = c.r[4];
+    const u32 gp = u32(c.r[28]);
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const u32 old_ptr = u32(mem.Read(gp + 0xFFFFBEDCu, 4));
+    F_001146D8(c);
+    float tw = 0.0f, th = 0.0f;
+    if (HudTexDims(tex0, tw, th) && mem.Read(old_ptr + 0x38u, 8) == 0x08ull && mem.Read(old_ptr + 0x30u, 8) == 0ull) {
+        mem.Write(old_ptr + 0x30u, 5ull, 8);
+    }
+}
+
+void HudGlyph4800Override(lifted::Context& c) {
+    const u64 tex0 = c.r[8];
+    const u32 gp = u32(c.r[28]);
+    const u32 old_ptr = u32(ps2host::GuestMemory().Read(gp + 0xFFFFBEDCu, 4));
+    F_00114800(c);
+    if (IsTex256x256(tex0)) FixHudSpriteStPacket(old_ptr);
+}
+
+void HudGlyph4A98Override(lifted::Context& c) {
+    const u64 tex0 = c.r[8];
+    const u32 gp = u32(c.r[28]);
+    const u32 old_ptr = u32(ps2host::GuestMemory().Read(gp + 0xFFFFBEDCu, 4));
+    F_00114A98(c);
+    if (IsTex256x256(tex0)) FixHudSpriteStPacket(old_ptr);
+}
+
+void MenuHeaderTextOverride(lifted::Context& c) {
+    ++g_menu_header_text_depth;
+    F_00232B90(c);
+    --g_menu_header_text_depth;
+}
+
 // ------------------------------------------------------------------ GIF DMA interceptors
 
 void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void (*orig)(lifted::Context&),
-                          lifted::Context& c) {
+                          lifted::Context& c, bool fix_hud_clamp = false, bool fix_menu_header_uv = false) {
     const AspectScale s = CurrentAspectScale();
-    if (!s.active || scope.mode == DrawMode::kNone || qwc == 0 || qwc > 4096u) {
+    const bool need_aspect = s.active && scope.mode != DrawMode::kNone;
+    if ((!need_aspect && !fix_hud_clamp && !fix_menu_header_uv) || qwc == 0 || qwc > 4096u) {
         orig(c);
         return;
     }
@@ -1254,7 +1449,10 @@ void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void 
     saved.resize(word_count);
     std::memcpy(saved.data(), raw, byte_size);
 
-    RewriteGifStream(reinterpret_cast<u32*>(raw), word_count, s, scope);
+    u32* words = reinterpret_cast<u32*>(raw);
+    if (fix_hud_clamp) FixHudClampInStream(words, word_count);
+    if (fix_menu_header_uv) FixMenuHeaderTextUvs(words, word_count);
+    if (need_aspect) RewriteGifStream(words, word_count, s, scope);
     orig(c);
 
     // Restore original guest memory so cached/reused buffers are never mutated.
@@ -1263,7 +1461,8 @@ void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void 
 
 void GifSprSendOverride(lifted::Context& c) {
     // F_0010A980(a0 = scratchpad addr, a1 = qwc)
-    if (g_scope.mode == DrawMode::kNone) {
+    const bool fix_clamp = g_hud_clamp_depth > 0;
+    if (g_scope.mode == DrawMode::kNone && !fix_clamp) {
         F_0010A980(c);
         return;
     }
@@ -1271,13 +1470,14 @@ void GifSprSendOverride(lifted::Context& c) {
     const u32 qwc = u32(c.r[5]);
     // F_0010A980 sets bit 31 (SPR) on MADR, so guest address is in scratchpad (0x70000000 | (addr & 0x3FFF)).
     const u32 spr_addr = 0x70000000u | (addr & 0x3FFFu);
-    RewriteAndCallGifDma(spr_addr, qwc, g_scope, F_0010A980, c);
+    RewriteAndCallGifDma(spr_addr, qwc, g_scope, F_0010A980, c, fix_clamp, false);
 }
 
 void MenuGifSendOverride(lifted::Context& c) {
     // F_00232688(a0 = qwc): sends from scratchpad buffer *(gp + 0xFFFFB940 + idx*4).
     const AspectScale s = CurrentAspectScale();
-    if (!s.active) {
+    const bool fix_header_uv = g_menu_header_text_depth > 0;
+    if (!s.active && !fix_header_uv) {
         F_00232688(c);
         return;
     }
@@ -1296,7 +1496,7 @@ void MenuGifSendOverride(lifted::Context& c) {
     menu_scope.id.cell[1] = '?';
     menu_scope.id.cell[2] = 0;
 
-    RewriteAndCallGifDma(spr_addr, qwc, menu_scope, F_00232688, c);
+    RewriteAndCallGifDma(spr_addr, qwc, menu_scope, F_00232688, c, false, fix_header_uv);
 }
 
 void MenuGifRegOverride(lifted::Context& c) {
@@ -1485,6 +1685,13 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrTitleMenu, TitleMenuOverride, "AC2 widescreen title menu");
     ps2host::Override(kAddrSplashBlit, SplashBlitOverride, "AC2 widescreen splash and loading screens");
     ps2host::Override(kAddrFmvPlay, FmvPlayOverride, "AC2 native 4:3 pillarboxing during FMV playback");
+
+    // HUD / Menu UI text UV and clamp precision fixes.
+    ps2host::Override(kAddrHudSprite44A0, HudSprite44A0Override, "AC2 HUD: exact 1/256 ST divisor and CLAMP wrap");
+    ps2host::Override(kAddrHudTexSetup, HudTexSetupOverride, "AC2 HUD: CLAMP wrap on 256x256 HUD sheets");
+    ps2host::Override(kAddrHudGlyph4800, HudGlyph4800Override, "AC2 HUD: exact 1/256 ST divisor for glyph sprites");
+    ps2host::Override(kAddrHudGlyph4A98, HudGlyph4A98Override, "AC2 HUD: exact 1/256 ST divisor for scaled HUD sprites");
+    ps2host::Override(kAddrMenuHeaderText, MenuHeaderTextOverride, "AC2 menu: fix +1 texel UV bleed on header text");
 
     // GIF PATH3 and PATH2 hooks.
     ps2host::Override(kAddrGifSprSend, GifSprSendOverride, "AC2 widescreen HUD/2D GIF PATH3 rewrite");
