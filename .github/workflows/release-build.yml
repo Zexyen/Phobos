@@ -206,6 +206,13 @@ jobs:
             fi
           done
 
+          # Verdicts from earlier runs: lift.py then verifies only functions whose
+          # text or environment changed. Keys are hashes, so no game code is kept.
+          if [ -f "${HOME}/.local/share/ac2-ci/verdicts.json" ]; then
+            cp -f "${HOME}/.local/share/ac2-ci/verdicts.json" games/ac2/build/verdicts.json
+            echo "Loaded remembered verdicts"
+          fi
+
       - name: Analyze and lift AC2 executable
         run: |
           set -euo pipefail
@@ -218,6 +225,18 @@ jobs:
             python3 engine/tools/lift.py --game games/ac2 --structure --emit --csv
           else
             python3 engine/tools/lift.py --game games/ac2 --no-verify --emit
+          fi
+
+      # Before the scrub, and even when the lift fails or is cancelled: lift.py
+      # saves verdicts as it goes, so a partial run still saves the next one time.
+      - name: Keep verdicts for the next run
+        if: always()
+        run: |
+          set -euo pipefail
+          if [ -f games/ac2/build/verdicts.json ]; then
+            mkdir -p "${HOME}/.local/share/ac2-ci"
+            cp -f games/ac2/build/verdicts.json "${HOME}/.local/share/ac2-ci/verdicts.json.tmp"
+            mv -f "${HOME}/.local/share/ac2-ci/verdicts.json.tmp" "${HOME}/.local/share/ac2-ci/verdicts.json"
           fi
 
       - name: Build and package Linux x64
