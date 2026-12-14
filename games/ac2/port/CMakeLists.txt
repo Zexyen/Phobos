@@ -74,6 +74,7 @@ ps2_add_port(ac2
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
             ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
             ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
             ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
             ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
@@ -88,3 +89,6 @@ ps2_add_port(ac2
             ${AC2_SETTINGS_FONTS_INC}
             ${AC2_LAUNCHER_ART_INC})
 target_include_directories(ac2 PRIVATE ${AC2_SETTINGS_GEN_DIR})
+if(WIN32)
+    target_link_libraries(ac2 PRIVATE winhttp shell32)
+endif()

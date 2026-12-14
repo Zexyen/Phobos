@@ -774,6 +774,21 @@
      ],
      "default": "on",
      "help": "Locks the game's frames to the screen's refresh for even motion. Ignored with VRR on."
+    },
+    {
+     "key": "update_check",
+     "label": "Check for updates",
+     "kind": "choice",
+     "values": [
+      "on",
+      "off"
+     ],
+     "labels": [
+      "On",
+      "Off"
+     ],
+     "default": "on",
+     "help": "Automatically check GitHub for newer AC2Recomp releases when the launcher opens. You can still check manually in UPDATES."
     }
    ]
   }

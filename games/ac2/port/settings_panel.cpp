@@ -740,6 +740,7 @@ std::string CurrentSettingValue(const CatalogRow& r, bool launcher_mode) {
     if (k == "fast_loading") return NormalizeBool(ps2host::SettingOn("fast_loading", false));
     if (k == "vu_fast") return NormalizeBool(ps2host::SettingOn("vu_fast", true));
     if (k == "refresh_lock") return NormalizeBool(ps2host::SettingOn("refresh_lock", true));
+    if (k == "update_check") return NormalizeBool(ps2host::SettingOn("update_check", true));
     if (k == "invert_look_y") return NormalizeBool(ps2host::SettingOn("invert_look_y", false));
     if (k == "mouse_look") return NormalizeBool(ps2host::SettingOn("mouse_look", true));
     if (k == "invert_mouse_y") return NormalizeBool(ps2host::SettingOn("invert_mouse_y", false));
@@ -830,7 +831,7 @@ void ApplySetting(const CatalogRow& r, const std::string& v, bool launcher_mode)
         ps2host::SetSettingOn("fast_loading", on);
         if (!launcher_mode) ps2host::SetFastDisc(on);
     } else if (k == "fps_counter" || k == "fps_detail" || k == "vu_fast" || k == "refresh_lock" ||
-               k == "invert_look_y" || k == "invert_mouse_y") {
+               k == "update_check" || k == "invert_look_y" || k == "invert_mouse_y") {
         ps2host::SetSettingOn(k, IsOnValue(v));
     } else {
         ps2host::SetSetting(k, v);
