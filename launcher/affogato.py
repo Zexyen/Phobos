@@ -23,11 +23,16 @@ import shutil
 import signal
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
 import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
 import webbrowser
+import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -55,6 +60,290 @@ STEPS = [
 FONTS = ["orbitron-700.woff2", "orbitron-900.woff2", "rajdhani-500.woff2", "rajdhani-600.woff2", "rajdhani-700.woff2"]
 REGIONS = {"SLUS": "NTSC-U", "SCUS": "NTSC-U", "SLES": "PAL", "SCES": "PAL",
            "SLPS": "NTSC-J", "SLPM": "NTSC-J", "SCPS": "NTSC-J"}
+_STAGE_RANK = {"dev": 0, "alpha": 1, "a": 1, "beta": 2, "b": 2, "rc": 3}
+
+
+# ------------------------------------------------------------------ GitHub releases updater
+
+def _strip_v(version: str) -> str:
+    text = (version or "").strip()
+    return text[1:] if text[:1] in ("v", "V") else text
+
+
+def _split_prerelease(pre: str) -> list:
+    parts = []
+    for token in re.findall(r"[0-9]+|[A-Za-z]+", pre):
+        if token.isdigit():
+            parts.append((True, int(token), ""))
+        else:
+            parts.append((False, 0, token.lower()))
+    return parts
+
+
+def compare_versions(a: str, b: str) -> int:
+    """SemVer + pre-release comparison (-1, 0, +1). Stable beats pre-release of the same core."""
+    def parse(raw: str):
+        text = _strip_v(raw).split("+", 1)[0]
+        core, _, pre = text.partition("-")
+        nums = [int(p) for p in re.findall(r"[0-9]+", core)]
+        return nums, pre
+
+    na, pa = parse(a)
+    nb, pb = parse(b)
+    for i in range(max(len(na), len(nb))):
+        x = na[i] if i < len(na) else 0
+        y = nb[i] if i < len(nb) else 0
+        if x != y:
+            return -1 if x < y else 1
+    if not pa and not pb:
+        return 0
+    if not pa:
+        return 1
+    if not pb:
+        return -1
+    ta, tb = _split_prerelease(pa), _split_prerelease(pb)
+    for (num_a, val_a, str_a), (num_b, val_b, str_b) in zip(ta, tb):
+        if num_a and num_b:
+            if val_a != val_b:
+                return -1 if val_a < val_b else 1
+        elif num_a != num_b:
+            return -1 if num_a else 1
+        else:
+            ra, rb = _STAGE_RANK.get(str_a, 4), _STAGE_RANK.get(str_b, 4)
+            if ra != rb:
+                return -1 if ra < rb else 1
+            if str_a != str_b:
+                return -1 if str_a < str_b else 1
+    if len(ta) != len(tb):
+        return -1 if len(ta) < len(tb) else 1
+    return 0
+
+
+def expected_asset_name(release_name: str, version: str, platform: str = PLATFORM, is_appimage: bool = False) -> str:
+    base = "%s-%s" % (release_name, _strip_v(version))
+    if platform == "windows":
+        return base + "-windows-x64.zip"
+    if platform == "linux":
+        return base + ("-linux-x64.AppImage" if is_appimage else "-linux-x64.tar.gz")
+    return ""
+
+
+def package_label(platform: str = PLATFORM, is_appimage: bool = False) -> str:
+    if platform == "windows":
+        return "Windows x64 (.zip)"
+    if platform == "linux":
+        return "Linux x64 (.AppImage)" if is_appimage else "Linux x64 (.tar.gz)"
+    return "Unsupported platform"
+
+
+def parse_sha256sums(text: str, filename: str) -> str:
+    for raw in (text or "").splitlines():
+        line = raw.strip()
+        if len(line) < 66:
+            continue
+        digest = line[:64].lower()
+        if not re.fullmatch(r"[0-9a-f]{64}", digest) or line[64] not in (" ", "\t"):
+            continue
+        name = line[65:].strip().lstrip("*")
+        if name.startswith("./"):
+            name = name[2:]
+        if name == filename:
+            return digest
+    return ""
+
+
+def extract_release_notes(notes: str, max_lines: int = 8) -> list:
+    out = []
+    for raw in (notes or "").splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        line = line.lstrip("#").strip()
+        if not line:
+            continue
+        if line.startswith(("- ", "* ")):
+            line = "\u2022 " + line[2:].strip()
+        out.append(line)
+        if len(out) >= max_lines:
+            break
+    return out
+
+
+def is_safe_archive_member(name: str) -> bool:
+    entry = (name or "").strip()
+    if not entry:
+        return True
+    if entry.startswith(("/", "\\")) or (len(entry) >= 2 and entry[1] == ":"):
+        return False
+    return ".." not in re.split(r"[/\\]", entry)
+
+
+def select_release(releases: list, current_version: str, release_name: str,
+                   platform: str = PLATFORM, is_appimage: bool = False) -> dict:
+    """Pick the newest non-draft GitHub release and match this platform's package asset."""
+    cur = _strip_v(current_version)
+    best_any = None
+    best_with_asset = None
+    for rel in releases:
+        if not isinstance(rel, dict) or rel.get("draft"):
+            continue
+        tag = rel.get("tag_name")
+        if not isinstance(tag, str) or not _strip_v(tag):
+            continue
+        ver = _strip_v(tag)
+        want = expected_asset_name(release_name, ver, platform, is_appimage)
+        info = {
+            "tag": tag,
+            "version": ver,
+            "title": rel.get("name") or tag,
+            "page_url": rel.get("html_url") or "",
+            "published_at": rel.get("published_at") or "",
+            "notes": extract_release_notes(rel.get("body") or ""),
+            "prerelease": bool(rel.get("prerelease")),
+            "asset_name": None,
+            "download_url": None,
+            "asset_api_url": None,
+            "size": 0,
+            "sha256": "",
+            "checksums_url": None,
+            "checksums_api": None,
+        }
+        for asset in rel.get("assets") or []:
+            if not isinstance(asset, dict):
+                continue
+            aname = asset.get("name")
+            dl = asset.get("browser_download_url")
+            if not isinstance(aname, str) or not isinstance(dl, str):
+                continue
+            if aname == "SHA256SUMS.txt":
+                info["checksums_url"] = dl
+                info["checksums_api"] = asset.get("url")
+            if want and aname == want:
+                info["asset_name"] = aname
+                info["download_url"] = dl
+                info["asset_api_url"] = asset.get("url")
+                info["size"] = int(asset.get("size") or 0)
+                digest = asset.get("digest") or ""
+                if isinstance(digest, str) and digest.startswith("sha256:"):
+                    info["sha256"] = digest[7:].lower()
+        if best_any is None or compare_versions(info["version"], best_any["version"]) > 0:
+            best_any = info
+        if info["download_url"] and (best_with_asset is None or
+                                     compare_versions(info["version"], best_with_asset["version"]) > 0):
+            best_with_asset = info
+
+    chosen = best_with_asset if (best_with_asset and (best_any is None or
+                                 compare_versions(best_with_asset["version"], best_any["version"]) >= 0)) else best_any
+    return {
+        "current_version": cur,
+        "release": chosen,
+        "update_available": bool(chosen and compare_versions(chosen["version"], cur) > 0),
+    }
+
+
+def _is_https_url(url: str) -> bool:
+    if not isinstance(url, str) or any(c in url for c in "\r\n\0"):
+        return False
+    parsed = urllib.parse.urlparse(url)
+    return parsed.scheme == "https" and bool(parsed.netloc)
+
+
+class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not _is_https_url(newurl):
+            raise urllib.error.URLError("Refused redirect to non-HTTPS URL.")
+        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new_req is not None and urllib.parse.urlparse(newurl).hostname != "api.github.com":
+            new_req.remove_header("Authorization")
+            new_req.unredirected_hdrs.pop("Authorization", None)
+        return new_req
+
+
+def _github_get(url: str, user_agent: str, api_json: bool = False, timeout: float = 10.0,
+                token: str = "", cancel: threading.Event = None, on_chunk=None) -> bytes:
+    if not _is_https_url(url):
+        raise ValueError("Refused non-HTTPS URL.")
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "application/vnd.github+json" if api_json else "application/octet-stream",
+    }
+    if api_json:
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
+    if token and urllib.parse.urlparse(url).hostname == "api.github.com":
+        headers["Authorization"] = "Bearer " + token
+    req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.build_opener(_SafeHttpsRedirectHandler())
+    with opener.open(req, timeout=timeout) as resp:
+        raw_len = resp.headers.get("Content-Length")
+        total = int(raw_len) if raw_len and raw_len.isdigit() else 0
+        chunks = []
+        while True:
+            if cancel is not None and cancel.is_set():
+                raise RuntimeError("Download cancelled.")
+            block = resp.read(65536)
+            if not block:
+                break
+            if on_chunk is not None:
+                on_chunk(block, total)
+            else:
+                chunks.append(block)
+        return b"".join(chunks)
+
+
+def _install_tree_safe(src_dir: str, dest_dir: str, platform: str = PLATFORM) -> None:
+    """Copy unpacked release files into dest_dir safely, with rollback on failure."""
+    moved = []      # (dest, backup_or_old)
+    created = []
+    try:
+        for root, _, names in os.walk(src_dir):
+            for name in names:
+                src = os.path.join(root, name)
+                if os.path.islink(src):
+                    raise OSError("Update archive contains an unexpected symlink.")
+                rel = os.path.relpath(src, src_dir)
+                dest = os.path.join(dest_dir, rel)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                if platform == "windows":
+                    if os.path.splitext(dest)[1].lower() in (".exe", ".dll") and os.path.exists(dest):
+                        old = dest + ".old"
+                        try:
+                            os.unlink(old)
+                        except FileNotFoundError:
+                            pass
+                        os.replace(dest, old)
+                        moved.append((dest, old))
+                    shutil.copy2(src, dest)
+                    if not any(d == dest for d, _ in moved):
+                        created.append(dest)
+                else:
+                    tmp = dest + ".update.tmp"
+                    shutil.copy2(src, tmp)
+                    if os.path.exists(dest):
+                        bak = dest + ".update.bak"
+                        shutil.copy2(dest, bak)
+                        moved.append((dest, bak))
+                    else:
+                        created.append(dest)
+                    os.replace(tmp, dest)
+    except Exception:
+        for dest, bak in reversed(moved):
+            try:
+                os.replace(bak, dest)
+            except OSError:
+                pass
+        for path in created:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        raise
+    else:
+        if platform != "windows":
+            for _, bak in moved:
+                try:
+                    os.unlink(bak)
+                except OSError:
+                    pass
 
 
 class ApiError(Exception):
@@ -345,6 +634,21 @@ class Launcher:
         self.building = False
         self.stopping = False
         self.proc = None
+        # GitHub releases updater
+        rel_cfg = self.game.get("release") or {}
+        self.release_github = (rel_cfg.get("github") or "").strip()
+        self.release_name = (rel_cfg.get("name") or
+                             re.sub(r"[^A-Za-z0-9]", "", self.game.get("title", self.target)) + "-PC")
+        self.is_appimage = PLATFORM == "linux" and self.exe.lower().endswith(".appimage")
+        self.installed_version = _strip_v(os.environ.get("PS2HOST_TEST_VERSION") or self.game.get("version", ""))
+        self.update_cancel = threading.Event()
+        self.update_busy = False
+        self._latest_release = None
+        self.update_status = "idle"
+        self.update_downloaded = 0
+        self.update_total = 0
+        self.update_error = None
+        self.update_message = "Press CHECK NOW to check GitHub for updates."
 
     # -- paths
 
@@ -482,7 +786,7 @@ class Launcher:
         build = self.build_object(disc)
         return {
             "mode": "release" if self.release else "dev",
-            "game": {"title": self.game.get("title", self.target), "version": self.game.get("version", ""),
+            "game": {"title": self.game.get("title", self.target), "version": self.installed_version or self.game.get("version", ""),
                      "executable": self.game["executable"], "codename": "PHOBOS"},
             "platform": PLATFORM,
             "disc": disc,
@@ -490,9 +794,266 @@ class Launcher:
             "settings": settings,
             "catalog": self.catalog,
             "texture_pack": {"dir": texture_dir, "exists": os.path.isdir(texture_dir), "files": files},
+            "update": self.update_object(),
             "game_running": self.game_running,
             "ready": build["exists"] and disc["status"] == "verified" and not build["running"] and not self.game_running,
         }
+
+    # -- GitHub updates
+
+    def _can_install_update(self) -> tuple:
+        if not self.release:
+            return False, "Source checkout: pull/rebuild from git, or use OPEN RELEASE."
+        if PLATFORM not in ("windows", "linux"):
+            return False, "Automatic install isn't supported on this platform."
+        target_dir = os.path.dirname(self.exe)
+        existing = target_dir
+        while existing and not os.path.isdir(existing) and os.path.dirname(existing) != existing:
+            existing = os.path.dirname(existing)
+        if not existing or not os.access(existing, os.W_OK):
+            return False, "The install folder isn't writable (%s)." % target_dir
+        return True, None
+
+    def update_check_enabled(self) -> bool:
+        val = read_settings(self.settings_path).get("update_check", "on").lower()
+        return val in ("on", "1", "true", "yes")
+
+    def maybe_auto_check_update(self) -> None:
+        if self.release_github and self.update_check_enabled():
+            try:
+                self.check_update()
+            except ApiError:
+                pass
+
+    def update_object(self) -> dict:
+        with self.lock:
+            can_install, block_reason = self._can_install_update()
+            rel = self._latest_release
+            default_url = ("https://github.com/%s/releases" % self.release_github) if self.release_github else ""
+            return {
+                "repo": self.release_github,
+                "release_name": self.release_name,
+                "package_label": package_label(PLATFORM, self.is_appimage),
+                "current_version": self.installed_version,
+                "status": self.update_status,
+                "busy": self.update_busy,
+                "can_install": can_install and bool(rel and rel.get("download_url")),
+                "install_block_reason": block_reason,
+                "latest_version": rel["version"] if rel else None,
+                "tag": rel["tag"] if rel else None,
+                "release_url": (rel["page_url"] if rel and rel.get("page_url") else default_url),
+                "asset_name": rel["asset_name"] if rel else None,
+                "asset_size": rel["size"] if rel else 0,
+                "notes": list(rel["notes"]) if rel else [],
+                "downloaded": self.update_downloaded,
+                "total": self.update_total,
+                "message": self.update_message,
+                "error": self.update_error,
+            }
+
+    def check_update(self, body: dict = None) -> dict:
+        if not self.release_github:
+            raise ApiError(400, "GitHub repository is not configured in game.json.")
+        with self.lock:
+            if self.update_busy:
+                return {"update": self.update_object()}
+            self.update_busy = True
+            self.update_status = "checking"
+            self.update_error = None
+            self.update_message = "Checking GitHub for newer releases..."
+        threading.Thread(target=self._run_update_check, daemon=True).start()
+        return {"update": self.update_object()}
+
+    def _run_update_check(self) -> None:
+        url = "https://api.github.com/repos/%s/releases?per_page=20" % self.release_github
+        ua = "%s/%s (Phobos Affogato Launcher)" % (self.target, self.installed_version or "0.0.0")
+        token = os.environ.get("PS2HOST_GITHUB_TOKEN", "")
+        try:
+            raw = _github_get(url, ua, api_json=True, timeout=8.0, token=token)
+            releases = json.loads(raw.decode("utf-8"))
+            if not isinstance(releases, list):
+                raise ValueError("GitHub returned an unexpected response.")
+            picked = select_release(releases, self.installed_version, self.release_name,
+                                    platform=PLATFORM, is_appimage=self.is_appimage)
+        except Exception as exc:
+            with self.lock:
+                self.update_busy = False
+                self.update_status = "error"
+                self.update_error = str(exc)
+                self.update_message = "Could not check GitHub: %s" % exc
+            return
+        with self.lock:
+            self.update_busy = False
+            self._latest_release = picked["release"]
+            self.update_error = None
+            if picked["release"] is None:
+                self.update_status = "up_to_date"
+                self.update_message = "No GitHub releases published yet."
+            elif picked["update_available"]:
+                self.update_status = "available"
+                ver = picked["release"]["version"]
+                if picked["release"].get("download_url"):
+                    self.update_message = "v%s is available on GitHub." % ver
+                else:
+                    self.update_message = "v%s is available on GitHub (no automatic package for this platform)." % ver
+            else:
+                self.update_status = "up_to_date"
+                self.update_message = "You are running the latest version (v%s)." % picked["current_version"]
+
+    def install_update(self, body: dict = None) -> dict:
+        with self.lock:
+            if self.update_busy:
+                raise ApiError(409, "An update operation is already running.")
+            if self.game_running:
+                raise ApiError(409, "Close the game before updating.")
+            if self.building:
+                raise ApiError(409, "Wait for the build to finish before updating.")
+            can_install, reason = self._can_install_update()
+            if not can_install:
+                raise ApiError(409, reason or "Automatic install isn't available here.")
+            rel = self._latest_release
+            if not rel or self.update_status != "available":
+                raise ApiError(409, "No newer release is ready to install.")
+            if not rel.get("download_url"):
+                raise ApiError(409, "This release has no package for your platform. Open it on GitHub instead.")
+            self.update_cancel.clear()
+            self.update_busy = True
+            self.update_status = "downloading"
+            self.update_downloaded = 0
+            self.update_total = int(rel.get("size") or 0)
+            self.update_error = None
+            self.update_message = "Downloading v%s..." % rel["version"]
+            rel_copy = dict(rel)
+        threading.Thread(target=self._run_update_install, args=(rel_copy,), daemon=True).start()
+        return {"update": self.update_object()}
+
+    def _run_update_install(self, rel: dict) -> None:
+        ua = "%s/%s (Phobos Affogato Launcher)" % (self.target, self.installed_version or "0.0.0")
+        token = os.environ.get("PS2HOST_GITHUB_TOKEN", "")
+        dl_url = rel["asset_api_url"] if (token and rel.get("asset_api_url")) else rel["download_url"]
+        dest_dir = os.path.dirname(self.exe)
+        stage_dir = None
+        tmp_appimage = None
+        try:
+            os.makedirs(dest_dir, exist_ok=True)
+            if self.is_appimage:
+                tmp_appimage = os.path.join(dest_dir, "." + os.path.basename(self.exe) + ".update.tmp")
+                download_path = tmp_appimage
+            else:
+                stage_dir = tempfile.mkdtemp(prefix=".update-stage-", dir=dest_dir)
+                download_path = os.path.join(stage_dir, rel["asset_name"])
+
+            hasher = hashlib.sha256()
+            got = 0
+
+            with open(download_path, "wb") as handle:
+                def on_chunk(chunk: bytes, content_len: int):
+                    nonlocal got
+                    handle.write(chunk)
+                    hasher.update(chunk)
+                    got += len(chunk)
+                    with self.lock:
+                        self.update_downloaded = got
+                        if content_len > 0:
+                            self.update_total = content_len
+                        total = self.update_total
+                        if total > 0:
+                            self.update_message = "Downloading v%s... %.1f / %.1f MB" % (
+                                rel["version"], got / 1e6, total / 1e6)
+                        else:
+                            self.update_message = "Downloading v%s... %.1f MB" % (rel["version"], got / 1e6)
+
+                _github_get(dl_url, ua, api_json=False, timeout=30.0, token=token,
+                            cancel=self.update_cancel, on_chunk=on_chunk)
+
+            if rel.get("size") and got != rel["size"]:
+                raise RuntimeError("Downloaded size mismatch (%d of %d bytes)." % (got, rel["size"]))
+
+            with self.lock:
+                self.update_status = "verifying"
+                self.update_message = "Verifying SHA-256 checksum..."
+
+            actual_sha = hasher.hexdigest().lower()
+            expected_sha = rel.get("sha256") or ""
+            if not expected_sha and rel.get("checksums_url"):
+                sums_url = rel["checksums_api"] if (token and rel.get("checksums_api")) else rel["checksums_url"]
+                try:
+                    sums_raw = _github_get(sums_url, ua, api_json=False, timeout=10.0,
+                                           token=token, cancel=self.update_cancel)
+                    expected_sha = parse_sha256sums(sums_raw.decode("utf-8", "replace"), rel["asset_name"])
+                except Exception:
+                    expected_sha = ""
+            if expected_sha and actual_sha != expected_sha:
+                raise RuntimeError("SHA-256 checksum mismatch. The download may be corrupted.")
+
+            if self.is_appimage:
+                with self.lock:
+                    self.update_status = "installing"
+                    self.update_message = "Replacing AppImage..."
+                os.chmod(download_path, 0o755)
+                os.replace(download_path, self.exe)
+                tmp_appimage = None
+            else:
+                with self.lock:
+                    self.update_status = "unpacking"
+                    self.update_message = "Unpacking v%s..." % rel["version"]
+                unpacked = os.path.join(stage_dir, "new")
+                os.makedirs(unpacked, exist_ok=True)
+                if rel["asset_name"].lower().endswith(".zip"):
+                    with zipfile.ZipFile(download_path, "r") as zf:
+                        for info in zf.infolist():
+                            if not is_safe_archive_member(info.filename):
+                                raise RuntimeError("Archive contains an unsafe path.")
+                        zf.extractall(unpacked)
+                else:
+                    with tarfile.open(download_path, "r:gz") as tf:
+                        for member in tf.getmembers():
+                            if not is_safe_archive_member(member.name) or member.issym() or member.islnk():
+                                raise RuntimeError("Archive contains an unsafe path or link.")
+                        tf.extractall(unpacked)
+                entries = os.listdir(unpacked)
+                top = os.path.join(unpacked, entries[0]) if (len(entries) == 1 and
+                                                             os.path.isdir(os.path.join(unpacked, entries[0]))) else unpacked
+                bin_name = self.target + (".exe" if PLATFORM == "windows" else "")
+                if not os.path.isfile(os.path.join(top, bin_name)):
+                    raise RuntimeError("Downloaded archive does not contain %s." % bin_name)
+                with self.lock:
+                    self.update_status = "installing"
+                    self.update_message = "Installing v%s..." % rel["version"]
+                _install_tree_safe(top, dest_dir, platform=PLATFORM)
+
+            with self.lock:
+                self.installed_version = rel["version"]
+                self.update_busy = False
+                self.update_status = "installed"
+                self.update_error = None
+                self.update_message = "Updated to v%s. Ready for sortie." % rel["version"]
+        except Exception as exc:
+            cancelled = self.update_cancel.is_set()
+            with self.lock:
+                self.update_busy = False
+                self.update_status = "available" if cancelled else "error"
+                self.update_error = None if cancelled else str(exc)
+                self.update_message = "Update download cancelled." if cancelled else ("Update failed: %s" % exc)
+        finally:
+            if stage_dir:
+                shutil.rmtree(stage_dir, ignore_errors=True)
+            if tmp_appimage and os.path.exists(tmp_appimage):
+                try:
+                    os.unlink(tmp_appimage)
+                except OSError:
+                    pass
+
+    def cancel_update(self, body: dict = None) -> dict:
+        self.update_cancel.set()
+        return {"ok": True}
+
+    def open_release(self, body: dict = None) -> dict:
+        url = self.update_object().get("release_url", "")
+        if not _is_https_url(url):
+            raise ApiError(400, "No valid GitHub release URL is available.")
+        webbrowser.open(url)
+        return {"ok": True, "url": url}
 
     # -- the API's actions
 
@@ -747,6 +1308,10 @@ ROUTES = {
     ("POST", "/api/settings/defaults"): Launcher.defaults,
     ("POST", "/api/play"): Launcher.play,
     ("POST", "/api/open"): Launcher.open,
+    ("POST", "/api/update/check"): Launcher.check_update,
+    ("POST", "/api/update/install"): Launcher.install_update,
+    ("POST", "/api/update/cancel"): Launcher.cancel_update,
+    ("POST", "/api/update/open"): Launcher.open_release,
     ("POST", "/api/exit"): lambda launcher, body: {"ok": True},
 }
 
@@ -875,9 +1440,12 @@ def main(argv=None) -> int:
                         help="run full differential verification and structuring during lift.py")
     parser.add_argument("--port", type=int, default=0, help="the port to listen on (0: any free one)")
     parser.add_argument("--no-window", action="store_true", help="don't open a browser window")
+    parser.add_argument("--no-update-check", action="store_true", help="skip automatic GitHub update check on startup")
     args = parser.parse_args(argv)
     launcher = Launcher(game_dir=args.game, exe=args.exe,
                         release=True if args.release else None, verify_lift=args.verify)
+    if not args.no_update_check:
+        launcher.maybe_auto_check_update()
     server = make_server(launcher, args.port)
     url = "http://127.0.0.1:%d/" % server.server_address[1]
     print("Affogato Launcher: %s" % url, flush=True)

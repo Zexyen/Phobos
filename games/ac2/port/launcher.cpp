@@ -2,11 +2,12 @@
  * Armored Core 2 (Phobos): Native in-window Affogato Launcher.
  *
  * Runs directly in ac2's native window before the PS2 runtime boots:
- *   - TITLE     SORTIE, ASSEMBLY, PARTS, SYSTEM, EXIT + live status & FPS readout
+ *   - TITLE     SORTIE, ASSEMBLY, PARTS, SYSTEM, UPDATES, EXIT + live status & FPS readout
  *   - ASSEMBLY  Disc image setup (.iso / .chd / .cue / .bin), native file browser,
  *               SYSTEM.CNF BOOT2 + region + SHA-256 verification
  *   - PARTS     Built-in GPU HD Texture Pack (4x/2x) and custom PCSX2 texture pack
  *   - SYSTEM    Full Affogato settings UI (shared with the in-game F9 panel)
+ *   - UPDATES   GitHub Releases checker and in-place self-updater (Windows & Linux)
  *
  * Selecting SORTIE transitions seamlessly into Armored Core 2 inside the exact
  * same native window (no second window, no relaunch, no Python/browser needed).
@@ -29,6 +30,7 @@
 #include <vector>
 
 #include "affogato_ui.h"
+#include "github_updater.h"
 
 #include "ps2host/disc.h"
 #include "ps2host/platform.h"
@@ -255,13 +257,38 @@ void WriteBmp(const std::string& path, const std::vector<u32>& pixels, u32 w, u3
 
 class AffogatoLauncher {
 public:
-    enum class Screen { kTitle, kSetup, kMods, kSettings };
+    enum class Screen { kTitle, kSetup, kMods, kSettings, kUpdate };
 
     explicit AffogatoLauncher(ps2host::LauncherContext* ctx) : ctx_(ctx) {
         Art().EnsureLoaded();
         if (ctx_->game_title.empty()) ctx_->game_title = "Armored Core 2";
         if (ctx_->game_version.empty()) ctx_->game_version = "0.0.1-dev";
         if (ctx_->game_executable.empty()) ctx_->game_executable = "SLUS_200.14";
+
+        update_cfg_.title = ctx_->game_title;
+        update_cfg_.version = ctx_->game_version;
+#ifdef PS2HOST_GAME_TARGET
+        update_cfg_.target = PS2HOST_GAME_TARGET;
+#else
+        update_cfg_.target = "ac2";
+#endif
+#ifdef PS2HOST_GAME_GITHUB
+        update_cfg_.github = PS2HOST_GAME_GITHUB;
+#else
+        update_cfg_.github = "Zexyen/ac2recomp";
+#endif
+#ifdef PS2HOST_GAME_RELEASE
+        update_cfg_.release_name = PS2HOST_GAME_RELEASE;
+#else
+        update_cfg_.release_name = "AC2-PC";
+#endif
+        update_cfg_.exe_dir = ctx_->exe_dir;
+        if (const char* env_ai = std::getenv("APPIMAGE"); env_ai && *env_ai) {
+            update_cfg_.appimage_path = env_ai;
+        }
+        update_pkg_kind_ = updater::DetectPackageKind(update_cfg_);
+        update_can_install_ = updater::CanInstallInPlace(update_cfg_, &update_install_block_reason_);
+        updater::TidyUpdateLeftovers(update_cfg_);
 
         const std::string initial = FindCandidateDisc(*ctx_);
         if (!initial.empty()) {
@@ -270,13 +297,21 @@ public:
             title_sel_ = 1;  // SORTIE unavailable yet -> focus ASSEMBLY
         }
         RefreshTextureCount(true);
+
+        if (!std::getenv("PS2HOST_LAUNCHER_DUMP") && !update_cfg_.github.empty() &&
+            ps2host::SettingOn("update_check", true)) {
+            StartUpdateCheck();
+        }
     }
 
     ~AffogatoLauncher() {
         shutdown_.store(true);
+        update_cancel_.store(true);
         if (verify_thread_.joinable()) verify_thread_.join();
         if (browse_thread_.joinable()) browse_thread_.join();
         if (tex_thread_.joinable()) tex_thread_.join();
+        if (update_check_thread_.joinable()) update_check_thread_.join();
+        if (update_install_thread_.joinable()) update_install_thread_.join();
     }
 
     bool Run() {
@@ -347,11 +382,12 @@ public:
             if (dump_dir && !dumped_all && disc_.status != DiscStatus::kChecking) {
                 dumped_all = true;
                 const Screen saved = screen_;
-                for (const auto& pair : std::array<std::pair<Screen, const char*>, 4>{{
+                for (const auto& pair : std::array<std::pair<Screen, const char*>, 5>{{
                          {Screen::kTitle, "title"},
                          {Screen::kSetup, "setup"},
                          {Screen::kMods, "mods"},
                          {Screen::kSettings, "settings"},
+                         {Screen::kUpdate, "update"},
                      }}) {
                     screen_ = pair.first;
                     std::vector<u32> snap;
@@ -471,12 +507,82 @@ private:
         });
     }
 
+    void StartUpdateCheck() {
+        if (update_checking_ || update_installing_) return;
+        if (update_check_thread_.joinable()) update_check_thread_.join();
+        update_checking_ = true;
+        {
+            std::lock_guard<std::mutex> lock(async_lock_);
+            update_check_ready_ = false;
+        }
+        const updater::Config cfg = update_cfg_;
+        update_check_thread_ = std::thread([this, cfg] {
+            updater::CheckResult res = updater::CheckForUpdates(cfg);
+            std::lock_guard<std::mutex> lock(async_lock_);
+            update_check_pending_ = std::move(res);
+            update_check_ready_ = true;
+        });
+    }
+
+    void StartUpdateInstall() {
+        if (update_installing_ || update_checking_) return;
+        if (!update_checked_ || !update_result_.update_available) {
+            Flash("No newer release to install.", true);
+            return;
+        }
+        if (!update_result_.release.HasAsset()) {
+            Flash("No downloadable package for this platform. Use OPEN RELEASE.", true);
+            return;
+        }
+        if (!update_can_install_) {
+            Flash(update_install_block_reason_.empty() ? "Install folder is not writable."
+                                                       : update_install_block_reason_,
+                  true);
+            return;
+        }
+        if (update_install_thread_.joinable()) update_install_thread_.join();
+        update_installing_ = true;
+        update_cancel_.store(false);
+        {
+            std::lock_guard<std::mutex> lock(async_lock_);
+            update_install_ready_ = false;
+            update_progress_ = {updater::Progress::Phase::kDownloading, 0, update_result_.release.size,
+                                "Starting download..."};
+        }
+        const updater::Config cfg = update_cfg_;
+        const updater::ReleaseInfo rel = update_result_.release;
+        update_install_thread_ = std::thread([this, cfg, rel] {
+            updater::InstallResult res = updater::DownloadAndInstall(
+                cfg, rel, update_cancel_, [this](const updater::Progress& p) {
+                    std::lock_guard<std::mutex> lock(async_lock_);
+                    update_progress_ = p;
+                });
+            std::lock_guard<std::mutex> lock(async_lock_);
+            update_install_pending_ = std::move(res);
+            update_install_ready_ = true;
+        });
+    }
+
+    std::string ReleasesUrl() const {
+        if (update_checked_ && !update_result_.release.page_url.empty()) {
+            return update_result_.release.page_url;
+        }
+        if (!update_cfg_.github.empty()) {
+            return "https://github.com/" + update_cfg_.github + "/releases";
+        }
+        return "";
+    }
+
     void PollAsyncTasks() {
         bool got_verify = false;
         DiscInfo verified;
         bool auto_save = false;
         bool got_browse = false;
         std::string picked;
+        bool got_update_check = false;
+        updater::CheckResult check_res;
+        bool got_update_install = false;
+        updater::InstallResult install_res;
         {
             std::lock_guard<std::mutex> lock(async_lock_);
             if (verify_ready_) {
@@ -489,6 +595,16 @@ private:
                 browse_ready_ = false;
                 picked = browse_result_;
                 got_browse = true;
+            }
+            if (update_check_ready_) {
+                update_check_ready_ = false;
+                check_res = update_check_pending_;
+                got_update_check = true;
+            }
+            if (update_install_ready_) {
+                update_install_ready_ = false;
+                install_res = update_install_pending_;
+                got_update_install = true;
             }
         }
         if (got_verify) {
@@ -509,6 +625,27 @@ private:
             } else {
                 flash_.clear();
                 StartVerifyDisc(picked, /*auto_save=*/true);
+            }
+        }
+        if (got_update_check) {
+            update_checking_ = false;
+            update_checked_ = true;
+            update_result_ = std::move(check_res);
+            if (update_result_.update_available && screen_ == Screen::kUpdate) {
+                update_sel_ = (update_result_.release.HasAsset() && update_can_install_) ? 2 : 1;
+            }
+        }
+        if (got_update_install) {
+            update_installing_ = false;
+            if (install_res.ok && install_res.relaunched) {
+                start_game_ = false;
+                done_ = true;
+            } else if (install_res.ok) {
+                Flash(install_res.error.empty() ? "Update installed. Restart the launcher." : install_res.error);
+            } else if (install_res.cancelled) {
+                Flash("Update download cancelled.");
+            } else {
+                Flash(install_res.error.empty() ? "Update failed." : install_res.error, true, 480);
             }
         }
     }
@@ -541,6 +678,19 @@ private:
             settings_.binding = -1;
             settings_.sliding = false;
             settings_.flash.clear();
+        } else if (s == Screen::kUpdate) {
+            if (update_installing_) {
+                update_sel_ = 0;
+            } else if (update_checked_ && update_result_.update_available && update_result_.release.HasAsset() &&
+                       update_can_install_) {
+                update_sel_ = 2;  // focus UPDATE NOW
+            } else {
+                update_sel_ = 0;  // focus CHECK NOW
+            }
+            if (!update_checked_ && !update_checking_ && !update_cfg_.github.empty() &&
+                !std::getenv("PS2HOST_LAUNCHER_DUMP")) {
+                StartUpdateCheck();
+            }
         }
     }
 
@@ -557,18 +707,19 @@ private:
         }
 
         if (screen_ == Screen::kTitle) {
+            constexpr int kTitleItems = 6;
             if (repeated[ui::kUp]) {
-                title_sel_ = (title_sel_ + 4) % 5;
+                title_sel_ = (title_sel_ + kTitleItems - 1) % kTitleItems;
                 user_moved_title_ = true;
             }
             if (repeated[ui::kDown]) {
-                title_sel_ = (title_sel_ + 1) % 5;
+                title_sel_ = (title_sel_ + 1) % kTitleItems;
                 user_moved_title_ = true;
             }
             if (edge[ui::kAccept]) ActivateTitleItem(title_sel_);
 
             if (has_mouse) {
-                for (int i = 0; i < 5; ++i) {
+                for (int i = 0; i < kTitleItems; ++i) {
                     const ui::RectF r = TitleMenuItemRect(i);
                     if (r.Contains(mx, my)) {
                         if (m_moved) {
@@ -649,6 +800,50 @@ private:
                     }
                 }
             }
+            return;
+        }
+
+        if (screen_ == Screen::kUpdate) {
+            const int count = UpdateButtonCount();
+            update_sel_ = std::clamp(update_sel_, 0, std::max(0, count - 1));
+            if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
+                if (update_installing_) {
+                    update_cancel_.store(true);
+                    Flash("Cancelling download...");
+                } else {
+                    ShowScreen(Screen::kTitle);
+                }
+                return;
+            }
+            if (count > 1) {
+                if (repeated[ui::kUp] || repeated[ui::kLeft]) update_sel_ = (update_sel_ + count - 1) % count;
+                if (repeated[ui::kDown] || repeated[ui::kRight]) update_sel_ = (update_sel_ + 1) % count;
+            }
+            if (edge[ui::kAccept]) ActivateUpdateItem(update_sel_);
+
+            if (has_mouse) {
+                const ui::RectF back_btn{1148.0f, 672.0f, 96.0f, 30.0f};
+                if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
+                    if (update_installing_) {
+                        update_cancel_.store(true);
+                        Flash("Cancelling download...");
+                    } else {
+                        ShowScreen(Screen::kTitle);
+                    }
+                    return;
+                }
+                for (int i = 0; i < count; ++i) {
+                    const ui::RectF r = UpdateButtonRect(i, count);
+                    if (r.Contains(mx, my)) {
+                        if (m_moved) update_sel_ = i;
+                        if (m_pressed & 1u) {
+                            update_sel_ = i;
+                            ActivateUpdateItem(i);
+                        }
+                        break;
+                    }
+                }
+            }
         }
     }
 
@@ -658,7 +853,41 @@ private:
             case 1: ShowScreen(Screen::kSetup); break;
             case 2: ShowScreen(Screen::kMods); break;
             case 3: ShowScreen(Screen::kSettings); break;
-            case 4: start_game_ = false; done_ = true; break;
+            case 4: ShowScreen(Screen::kUpdate); break;
+            case 5: start_game_ = false; done_ = true; break;
+        }
+    }
+
+    bool CanStartUpdateNow() const {
+        return !update_installing_ && !update_checking_ && update_checked_ && update_result_.update_available &&
+               update_result_.release.HasAsset() && update_can_install_;
+    }
+
+    int UpdateButtonCount() const {
+        if (update_installing_) return 1;      // 0: CANCEL
+        if (CanStartUpdateNow()) return 3;     // 0: CHECK AGAIN, 1: OPEN RELEASE, 2: UPDATE NOW
+        return 2;                              // 0: CHECK NOW, 1: OPEN RELEASES
+    }
+
+    void ActivateUpdateItem(int idx) {
+        if (update_installing_) {
+            update_cancel_.store(true);
+            Flash("Cancelling download...");
+            return;
+        }
+        if (idx == 0) {
+            if (update_checking_) return;
+            Flash("Checking GitHub for updates...");
+            StartUpdateCheck();
+        } else if (idx == 1) {
+            const std::string url = ReleasesUrl();
+            if (!url.empty() && updater::OpenUrlWithOs(url)) {
+                Flash("Opened GitHub releases in your browser.");
+            } else {
+                Flash("Could not open browser for " + url, true);
+            }
+        } else if (idx == 2 && CanStartUpdateNow()) {
+            StartUpdateInstall();
         }
     }
 
@@ -709,7 +938,18 @@ private:
     // -------------------------------------------------------------- Geometry helpers
 
     static ui::RectF TitleMenuItemRect(int i) {
-        return {52.0f, 150.0f + float(i) * 70.0f, 380.0f, 62.0f};
+        return {52.0f, 144.0f + float(i) * 68.0f, 380.0f, 60.0f};
+    }
+
+    static ui::RectF UpdateButtonRect(int i, int count) {
+        if (count == 1) return {1058.0f, 542.0f, 160.0f, 42.0f};  // CANCEL
+        if (count == 3) {
+            if (i == 0) return {640.0f, 542.0f, 178.0f, 42.0f};   // CHECK AGAIN
+            if (i == 1) return {830.0f, 542.0f, 194.0f, 42.0f};   // OPEN RELEASE
+            return {1036.0f, 542.0f, 182.0f, 42.0f};              // UPDATE NOW
+        }
+        if (i == 0) return {824.0f, 542.0f, 178.0f, 42.0f};       // CHECK NOW
+        return {1014.0f, 542.0f, 204.0f, 42.0f};                  // OPEN RELEASES
     }
 
     static ui::RectF SetupButtonRect(int i) {
@@ -757,6 +997,33 @@ private:
             }
             return "The disc checks out. Press SORTIE to launch, or return to the main menu.";
         }
+        if (screen_ == Screen::kUpdate) {
+            if (update_installing_) {
+                std::lock_guard<std::mutex> lock(async_lock_);
+                return update_progress_.detail.empty() ? "Installing update..." : update_progress_.detail;
+            }
+            if (update_checking_) return "Checking GitHub for newer releases...";
+            if (!update_checked_) return "Press CHECK NOW to check GitHub for updates.";
+            if (!update_result_.ok) {
+                *bad = true;
+                return update_result_.error.empty() ? "Could not check GitHub for updates." : update_result_.error;
+            }
+            if (update_result_.update_available) {
+                if (!update_result_.release.HasAsset()) {
+                    return "v" + update_result_.release.version +
+                           " is available on GitHub (no automatic package for this platform). Use OPEN RELEASES.";
+                }
+                if (!update_can_install_) {
+                    *bad = true;
+                    return update_install_block_reason_.empty()
+                               ? "v" + update_result_.release.version + " is available, but this folder isn't writable."
+                               : update_install_block_reason_;
+                }
+                return "v" + update_result_.release.version +
+                       " is ready to install. Updating keeps your disc, saves and settings.";
+            }
+            return "You are running the latest version (v" + update_result_.current_version + ").";
+        }
         return "Texture pack changes apply when you sortie (Tab toggles live in-game).";
     }
 
@@ -774,6 +1041,7 @@ private:
         if (screen_ == Screen::kTitle) RenderTitle(cv, blink_on);
         else if (screen_ == Screen::kSetup) RenderSetup(cv);
         else if (screen_ == Screen::kMods) RenderMods(cv);
+        else if (screen_ == Screen::kUpdate) RenderUpdate(cv);
     }
 
     void DrawFooter(ui::Canvas& cv, const std::string& left_text, bool show_back) {
@@ -819,23 +1087,39 @@ private:
         const bool parts_active = hd_on || (tp_on && tex_files > 0);
         const std::string parts_tag = hd_on ? ("HD " + hd_scale) : (tp_on && tex_files > 0 ? "PACK" : "OFF");
 
-        // Left menu (01..05).
+        // Left menu (01..06).
         struct MenuItem {
             const char* num;
             const char* key;
             const char* sub;
             bool dim;
             std::string tag;
-            bool tag_on;
+            ui::Rgba tag_col;
         };
-        const MenuItem items[5] = {
-            {"01", "SORTIE", "Play the game", !Ready(), "", false},
-            {"02", "ASSEMBLY", "Disc image setup", false, "", false},
-            {"03", "PARTS", "Mods and textures", false, parts_tag, parts_active},
-            {"04", "SYSTEM", "Display, graphics, controls", false, "", false},
-            {"05", "EXIT", "Close the launcher", false, "", false},
+        std::string upd_tag;
+        ui::Rgba upd_col = ui::kMute;
+        if (update_installing_) {
+            upd_tag = "UPDATING";
+            upd_col = ui::kAmber;
+        } else if (update_checking_) {
+            upd_tag = "CHECKING";
+            upd_col = ui::kAmber;
+        } else if (update_checked_ && update_result_.ok && update_result_.update_available) {
+            upd_tag = "V" + ui::ToUpper(update_result_.release.version);
+            upd_col = ui::kMars;
+        } else if (update_checked_ && update_result_.ok) {
+            upd_tag = "LATEST";
+            upd_col = ui::kOk;
+        }
+        const MenuItem items[6] = {
+            {"01", "SORTIE", "Play the game", !Ready(), "", ui::kMute},
+            {"02", "ASSEMBLY", "Disc image setup", false, "", ui::kMute},
+            {"03", "PARTS", "Mods and textures", false, parts_tag, parts_active ? ui::kMars : ui::kMute},
+            {"04", "SYSTEM", "Display, graphics, controls", false, "", ui::kMute},
+            {"05", "UPDATES", "GitHub releases & version", false, upd_tag, upd_col},
+            {"06", "EXIT", "Close the launcher", false, "", ui::kMute},
         };
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 6; ++i) {
             const ui::RectF r = TitleMenuItemRect(i);
             const bool sel = (i == title_sel_);
             const ui::Rgba fill_l = sel ? ui::Rgba{63, 180, 255, 108} : ui::Rgba{9, 32, 44, 118};
@@ -855,13 +1139,13 @@ private:
             const ui::Rgba key_col = items[i].dim ? ui::Rgba{95, 122, 138, 255}
                                    : sel          ? ui::kWhite
                                                   : ui::Rgba{207, 230, 240, 255};
-            ui::DrawTextCenteredV(cv, ui::kOrbitron900, 21, 2.6f, items[i].key, r.x + 60.0f, r.y + 8.0f, 26.0f,
+            ui::DrawTextCenteredV(cv, ui::kOrbitron900, 21, 2.6f, items[i].key, r.x + 60.0f, r.y + 7.0f, 26.0f,
                                   key_col);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 15, 0.8f, items[i].sub, r.x + 60.0f, r.y + 34.0f, 20.0f,
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 15, 0.8f, items[i].sub, r.x + 60.0f, r.y + 33.0f, 20.0f,
                                   ui::kMute);
 
             if (!items[i].tag.empty()) {
-                const ui::Rgba tc = items[i].tag_on ? ui::kMars : ui::kMute;
+                const ui::Rgba tc = items[i].tag_col;
                 const float tw = ui::MeasureText(ui::kRajdhani700, 12, 2.0f, items[i].tag) + 18.0f;
                 const float tx = r.x + r.w - tw - 18.0f;
                 const float ty = r.y + (r.h - 22.0f) * 0.5f;
@@ -904,10 +1188,15 @@ private:
             std::string v;
             ui::Rgba vc;
         };
+        const bool upd_avail = update_checked_ && update_result_.ok && update_result_.update_available;
+        const std::string build_val =
+            upd_avail ? ("V" + ui::ToUpper(update_result_.release.version) + " AVAIL")
+                      : ("V" + ui::ToUpper(ctx_->game_version) + " READY");
+        const ui::Rgba build_col = upd_avail ? ui::kAmber : ui::kOk;
         const StatRow stats[4] = {
             {"DISC IMAGE", DiscStatusWord(disc_.status), disc_col},
             {"REGION", disc_.region.empty() ? "-" : disc_.region, ui::kWhite},
-            {"NATIVE BUILD", "V" + ui::ToUpper(ctx_->game_version) + " READY", ui::kOk},
+            {"NATIVE BUILD", build_val, build_col},
             {"RENDERER", ren_lbl, ui::kWhite},
         };
         for (int i = 0; i < 4; ++i) {
@@ -1250,11 +1539,209 @@ private:
         DrawFooter(cv, foot, true);
     }
 
+    void RenderUpdate(ui::Canvas& cv) {
+        ui::DrawHeaderStrip(cv, "UPDATES", "GITHUB", 1.0f);
+
+        // Left lead column.
+        cv.DrawRightSlantBox(52.0f, 96.0f, 186.0f, 26.0f, 13.0f, {44, 159, 196, 95}, {44, 159, 196, 70}, ui::kLine);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 14, 2.2f, "GITHUB RELEASES", 64.0f, 96.0f, 26.0f, ui::kWhite);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, 26, 2.0f, "PORT UPDATES", 52.0f, 134.0f, 34.0f, ui::kWhite);
+        cv.FillRectGradH(52, 178, 120, 3, ui::kMars, {255, 106, 47, 0});
+
+        float ly = 196.0f;
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                 "Checks GitHub for newer AC2Recomp releases and installs them in place.",
+                                 52.0f, ly, 360.0f, 90.0f, ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                 "Updating replaces the port executable and keeps your disc setting, memory card, "
+                                 "and texture packs untouched.",
+                                 52.0f, ly + 10.0f, 360.0f, 110.0f, ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                 "Repository: " + update_cfg_.github,
+                                 52.0f, ly + 16.0f, 360.0f, 44.0f, ui::kIce);
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                            std::string("Package: ") + updater::PackageLabel(update_pkg_kind_),
+                            52.0f, ly + 4.0f, 360.0f, 44.0f, ui::kMute);
+
+        // Main panel (450, 96, 794, 512).
+        cv.DrawChamferPanel(450.0f, 96.0f, 794.0f, 512.0f, 16.0f, ui::kPanelBg, ui::kLine, true);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 2.8f, "RELEASE STATUS", 476.0f, 118.0f, 22.0f, ui::kIce);
+        const std::string repo_hdr = ui::ToUpper(update_cfg_.github);
+        const float rw_hdr = ui::MeasureText(ui::kOrbitron700, 12, 2.0f, repo_hdr);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.0f, repo_hdr, 1218.0f - rw_hdr, 118.0f, 22.0f, ui::kMute);
+
+        enum DotState { kDotWait, kDotRun, kDotDone, kDotFail };
+        auto draw_row = [&](float y, DotState st, const char* label, const std::string& right) {
+            cv.FillRect(476, int(y + 44), 742, 1, {63, 180, 255, 36});
+            const ui::Rgba dot_col = st == kDotDone ? ui::kOk
+                                   : st == kDotRun  ? ui::kAmber
+                                   : st == kDotFail ? ui::kMars
+                                                    : ui::kMute;
+            if (st == kDotWait) cv.StrokeRect(480, int(y + 16), 12, 12, dot_col, 1);
+            else cv.FillRect(480, int(y + 16), 12, 12, dot_col);
+            const ui::Rgba text_col = st == kDotWait ? ui::WithAlpha(ui::kText, 145) : ui::kText;
+            const ui::Rgba right_col = st == kDotFail ? ui::kMars
+                                     : st == kDotRun  ? ui::kAmber
+                                     : st == kDotDone ? ui::kOk
+                                                      : ui::kMute;
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 18, 0.8f, label, 506.0f, y, 44.0f, text_col);
+            const std::string shown = ui::TruncateText(ui::kOrbitron700, 13, 0.8f, right, 440.0f);
+            const float vw = ui::MeasureText(ui::kOrbitron700, 13, 0.8f, shown);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 0.8f, shown, 1214.0f - vw, y, 44.0f, right_col);
+        };
+
+        const std::string cur_ver =
+            update_checked_ && !update_result_.current_version.empty() ? update_result_.current_version
+                                                                       : ctx_->game_version;
+        DotState latest_dot = kDotWait;
+        std::string latest_val = "NOT CHECKED";
+        if (update_checking_) {
+            latest_dot = kDotRun;
+            latest_val = "CHECKING...";
+        } else if (update_checked_) {
+            if (!update_result_.ok) {
+                latest_dot = kDotFail;
+                latest_val = "CHECK FAILED";
+            } else if (!update_result_.has_any_release) {
+                latest_dot = kDotWait;
+                latest_val = "NO RELEASES";
+            } else if (update_result_.update_available) {
+                latest_dot = kDotRun;
+                latest_val = "V" + ui::ToUpper(update_result_.release.version) + " AVAILABLE";
+            } else {
+                latest_dot = kDotDone;
+                latest_val = "V" + ui::ToUpper(update_result_.release.version) + " (UP TO DATE)";
+            }
+        }
+
+        DotState pkg_dot = kDotWait;
+        std::string pkg_val = "-";
+        if (update_checked_ && update_result_.ok && update_result_.has_any_release) {
+            if (update_result_.release.HasAsset()) {
+                pkg_dot = update_can_install_ ? kDotDone : kDotRun;
+                char sz_buf[32] = "";
+                if (update_result_.release.size > 0) {
+                    std::snprintf(sz_buf, sizeof sz_buf, " (%.1f MB)", double(update_result_.release.size) / 1e6);
+                }
+                pkg_val = update_result_.release.asset_name + sz_buf;
+            } else {
+                pkg_dot = kDotFail;
+                pkg_val = "NONE FOR THIS PLATFORM";
+            }
+        }
+
+        draw_row(148.0f, kDotDone, "Installed version", "V" + ui::ToUpper(cur_ver));
+        draw_row(194.0f, latest_dot, "Latest GitHub release", latest_val);
+        draw_row(240.0f, pkg_dot, "Release package", pkg_val);
+
+        if (update_installing_) {
+            updater::Progress prog;
+            {
+                std::lock_guard<std::mutex> lock(async_lock_);
+                prog = update_progress_;
+            }
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.4f, "INSTALLING UPDATE", 476.0f, 304.0f, 20.0f,
+                                  ui::kIce);
+            const float frac = (prog.phase == updater::Progress::Phase::kDownloading && prog.total > 0)
+                                   ? std::clamp(float(double(prog.downloaded) / double(prog.total)), 0.0f, 1.0f)
+                                   : (prog.phase == updater::Progress::Phase::kDownloading ? 0.0f : 1.0f);
+            const int pct = int(frac * 100.0f + 0.5f);
+            const std::string pct_s = std::to_string(pct) + "%";
+            const float pw = ui::MeasureText(ui::kOrbitron900, 44, 1.0f, pct_s);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron900, 44, 1.0f, pct_s, 476.0f, 336.0f, 52.0f, ui::kCyan);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, prog.detail, 492.0f + pw, 354.0f, 26.0f,
+                                  ui::kText, 710.0f - pw);
+
+            // Segmented progress bar (matching Affogato's build gauge).
+            const int bx = 476, by = 404, bw = 742, bh = 20;
+            cv.FillRect(bx, by, bw, bh, ui::kWell);
+            cv.StrokeRect(bx, by, bw, bh, ui::kLine, 1);
+            const int fill_w = int(float(bw - 4) * frac);
+            for (int sx = 0; sx < fill_w; sx += 13) {
+                const int seg = std::min(10, fill_w - sx);
+                if (seg > 0) cv.FillRect(bx + 2 + sx, by + 2, seg, bh - 4, ui::kCyan);
+            }
+            ui::DrawTextWrapped(cv, ui::kRajdhani600, 15, 21.0f,
+                                "The download is verified with SHA-256 before replacing any files. Phobos will "
+                                "restart automatically when done.",
+                                476.0f, 442.0f, 742.0f, 64.0f, ui::kNoteText);
+        } else {
+            const char* box_title = (update_checked_ && !update_result_.ok) ? "ERROR DETAILS" : "RELEASE NOTES";
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.4f, box_title, 476.0f, 302.0f, 20.0f, ui::kIce);
+            cv.FillRect(476, 328, 742, 192, ui::kWell);
+            cv.StrokeRect(476, 328, 742, 192, {63, 180, 255, 64}, 1);
+
+            float ny = 340.0f;
+            if (update_checking_) {
+                ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, "Contacting api.github.com...", 492.0f, ny,
+                                      26.0f, ui::kAmber);
+            } else if (update_checked_ && !update_result_.ok) {
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                    update_result_.error.empty() ? "Unable to contact GitHub." : update_result_.error,
+                                    492.0f, ny, 710.0f, 160.0f, ui::kMars);
+            } else if (update_checked_ && update_result_.has_any_release) {
+                const auto lines = updater::ExtractReleaseNotesLines(update_result_.release.notes, 6);
+                if (lines.empty()) {
+                    ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                        "Release " + update_result_.release.tag +
+                                            " has no release notes. Use OPEN RELEASE to view it on GitHub.",
+                                        492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+                } else {
+                    for (const std::string& line : lines) {
+                        if (ny > 492.0f) break;
+                        const std::string clipped = ui::TruncateText(ui::kRajdhani600, 16, 0.4f, line, 710.0f);
+                        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 16, 0.4f, clipped, 492.0f, ny, 24.0f,
+                                              ui::kNoteText, 710.0f);
+                        ny += 27.0f;
+                    }
+                }
+            } else {
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                    "Press CHECK NOW to query GitHub Releases, or OPEN RELEASES to browse them in "
+                                    "your browser.",
+                                    492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+            }
+        }
+
+        // Action buttons.
+        const int count = UpdateButtonCount();
+        auto draw_ubtn = [&](int idx, const char* label, bool primary) {
+            const ui::RectF b = UpdateButtonRect(idx, count);
+            const bool sel = (update_sel_ == idx);
+            if (primary) {
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f, ui::kMars2, sel ? ui::kAmber : ui::kMars,
+                                sel ? 2.0f : 1.1f, &ui::kMars);
+            } else {
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f,
+                                sel ? ui::Rgba{63, 180, 255, 145} : ui::Rgba{44, 159, 196, 78},
+                                sel ? ui::kAmber : ui::kLine, sel ? 2.0f : 1.1f);
+            }
+            ui::DrawTextCentered(cv, ui::kOrbitron700, 13, 1.6f, label, b.x, b.y, b.w, b.h,
+                                 (primary || sel) ? ui::kWhite : ui::kText);
+        };
+        if (count == 1) {
+            draw_ubtn(0, "CANCEL", false);
+        } else if (count == 3) {
+            draw_ubtn(0, "CHECK AGAIN", false);
+            draw_ubtn(1, "OPEN RELEASE", false);
+            draw_ubtn(2, "UPDATE NOW", true);
+        } else {
+            draw_ubtn(0, update_checking_ ? "CHECKING..." : "CHECK NOW", !update_checked_ || !update_result_.ok);
+            draw_ubtn(1, "OPEN RELEASES", false);
+        }
+
+        bool band_bad = false;
+        const std::string band_txt = BandText(&band_bad);
+        ui::DrawBand(cv, {36.0f, 622.0f, 1208.0f, 38.0f}, band_txt, band_bad, 1.0f);
+        DrawFooter(cv, "Toggle automatic checks in SYSTEM \xc2\xb7 Check for updates", true);
+    }
+
     ps2host::LauncherContext* ctx_ = nullptr;
     Screen screen_ = Screen::kTitle;
     int title_sel_ = 0;
     int setup_sel_ = 0;
     int mods_sel_ = 0;
+    int update_sel_ = 0;
     bool user_moved_title_ = false;
     bool done_ = false;
     bool start_game_ = false;
@@ -1266,9 +1753,20 @@ private:
     bool flash_bad_ = false;
     u64 flash_until_ = 0;
 
+    updater::Config update_cfg_;
+    updater::PackageKind update_pkg_kind_ = updater::PackageKind::kUnsupported;
+    bool update_can_install_ = false;
+    std::string update_install_block_reason_;
+    bool update_checking_ = false;
+    bool update_checked_ = false;
+    bool update_installing_ = false;
+    updater::CheckResult update_result_;
+    updater::Progress update_progress_;
+
     std::atomic<bool> shutdown_{false};
+    std::atomic<bool> update_cancel_{false};
     std::atomic<u64> verify_gen_{0};
-    std::mutex async_lock_;
+    mutable std::mutex async_lock_;
     bool verify_ready_ = false;
     bool verify_auto_save_ = false;
     DiscInfo verify_result_;
@@ -1285,6 +1783,14 @@ private:
     std::string tex_dir_;
     std::chrono::steady_clock::time_point tex_counted_at_{};
     std::thread tex_thread_;
+
+    bool update_check_ready_ = false;
+    updater::CheckResult update_check_pending_;
+    std::thread update_check_thread_;
+
+    bool update_install_ready_ = false;
+    updater::InstallResult update_install_pending_;
+    std::thread update_install_thread_;
 };
 
 bool RunAc2Launcher(ps2host::LauncherContext* ctx) {

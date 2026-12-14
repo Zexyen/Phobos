@@ -65,13 +65,16 @@ button.hint:hover span{color:#fff}
 .brand img{width:64px;height:64px}
 .brand .bt{font:900 20px var(--hud);letter-spacing:.1em}
 .brand .ver{font:600 13px var(--ui);letter-spacing:.3em;color:var(--mute)}
-.menu{position:absolute;left:52px;top:150px;width:380px;display:flex;flex-direction:column;gap:8px}
-.mi{position:relative;height:62px;display:flex;align-items:center;gap:14px;padding:0 18px 0 24px;background:rgba(9,32,44,.45);border:1px solid var(--line-dim);clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background .12s;width:100%}
+.menu{position:absolute;left:52px;top:144px;width:380px;display:flex;flex-direction:column;gap:8px}
+.mi{position:relative;height:60px;display:flex;align-items:center;gap:14px;padding:0 18px 0 24px;background:rgba(9,32,44,.45);border:1px solid var(--line-dim);clip-path:polygon(0 0,100% 0,100% calc(100% - 12px),calc(100% - 12px) 100%,0 100%);cursor:pointer;transition:background .12s;width:100%}
 .mi .k{font:900 21px var(--hud);letter-spacing:.14em;color:#cfe6f0}
 .mi .s{font:500 15px var(--ui);color:var(--mute);letter-spacing:.06em}
 .mi .num{font:700 12px var(--hud);color:var(--line);width:22px}
 .mi .tag{margin-left:auto;font:700 12px var(--ui);letter-spacing:.2em;padding:2px 8px;border:1px solid var(--mars);color:var(--mars)}
 .mi .tag.off{border-color:var(--mute);color:var(--mute)}
+.mi .tag.ok{border-color:var(--ok);color:var(--ok)}
+.mi .tag.warn{border-color:var(--amber);color:var(--amber)}
+.mi .tag:empty{display:none}
 .mi.sel{background:linear-gradient(90deg,rgba(63,180,255,.42),rgba(63,180,255,.08));border-color:var(--ice)}
 .mi.sel .k{color:#fff;text-shadow:0 0 10px rgba(95,224,255,.7)}
 .mi.sel::before{content:"";position:absolute;left:6px;top:50%;margin-top:-8px;border:8px solid transparent;border-left:10px solid var(--amber)}
@@ -230,7 +233,8 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
       <button class="mi" data-nav data-act="assembly"><span class="num">02</span><span><span class="k" style="display:block">ASSEMBLY</span><span class="s" id="t-asm-sub">Disc image and build</span></span></button>
       <button class="mi" data-nav data-act="go" data-to="mods"><span class="num">03</span><span><span class="k" style="display:block">PARTS</span><span class="s">Mods and textures</span></span><span class="tag" id="t-tag"></span></button>
       <button class="mi" data-nav data-act="go" data-to="settings"><span class="num">04</span><span><span class="k" style="display:block">SYSTEM</span><span class="s">Display, graphics, controls</span></span></button>
-      <button class="mi" data-nav data-act="exit"><span class="num">05</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
+      <button class="mi" data-nav data-act="go" data-to="updates"><span class="num">05</span><span><span class="k" style="display:block">UPDATES</span><span class="s">GitHub releases &amp; version</span></span><span class="tag" id="t-utag"></span></button>
+      <button class="mi" data-nav data-act="exit"><span class="num">06</span><span><span class="k" style="display:block">EXIT</span><span class="s">Close the launcher</span></span></button>
     </nav>
     <div class="hero">
       <img class="logo" src="/patch.png" alt="Phobos, Nest Program mission patch">
@@ -328,6 +332,26 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
     <div class="foot"><div class="fl" id="g-foot"></div><div class="grow"></div><span data-hints="txo"></span></div>
   </section>
 
+  <!-- ================= UPDATES ================= -->
+  <section class="screen" id="updates" aria-label="Updates">
+    <div class="head"><h1 class="ttl">UPDATES</h1><div class="bar"></div><div class="crumb">Phobos / <b>GitHub</b></div></div>
+    <div class="lead">
+      <span class="ptab">GitHub releases</span>
+      <h2>PORT UPDATES</h2>
+      <div class="rule"></div>
+      <p>Checks GitHub for newer AC2Recomp releases and installs them in place when running a release build.</p>
+      <p>Updating replaces the port executable and keeps your disc setting, memory card, and texture packs untouched.</p>
+      <p id="u-meta"></p>
+    </div>
+    <div class="panel main" style="padding:24px 26px;display:flex;flex-direction:column">
+      <div class="label">RELEASE STATUS<span id="u-repo"></span></div>
+      <div id="u-list"></div>
+      <div id="u-body" style="margin-top:16px;flex:1;min-height:0;display:flex;flex-direction:column"></div>
+      <div class="actions" id="u-act"></div>
+    </div>
+    <div class="foot"><div class="fl">Toggle automatic checks in SYSTEM · Check for updates</div><div class="grow"></div><span data-hints="xo"></span></div>
+  </section>
+
   <div class="band" id="band" role="status" aria-live="polite"><span></span></div>
   <div class="scan"></div><div class="vign"></div>
 </div></div>
@@ -336,7 +360,7 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
 "use strict";
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
 const TOKEN = $('meta[name="affogato-token"]').content;
-const SCREENS = ["title", "setup", "build", "mods", "settings"];
+const SCREENS = ["title", "setup", "build", "mods", "settings", "updates"];
 const LOCKED = "The game is running: settings are locked until it closes.";
 const GLYPH = {
   x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#5ab0ff" stroke-width="2.2"/></svg>',
@@ -352,7 +376,7 @@ $$("[data-hints]").forEach(el => el.outerHTML = [...el.dataset.hints].map(h =>
 
 let S = null;                  // the last GET /api/state
 let screen = "title", tab = 0, binding = null, flashMsg = null, flashTimer = 0, lost = null, exited = false;
-const sel = {title: 0, setup: 0, build: 0, mods: 0, settings: 0};
+const sel = {title: 0, setup: 0, build: 0, mods: 0, settings: 0, updates: 0};
 const dirty = {path: false, dir: false};
 
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -388,7 +412,7 @@ async function poll() {
   try { S = await api("state"); lost = null; }
   catch (e) { lost = e instanceof TypeError ? "Lost the launcher. Start it again with python launcher/affogato.py." : e.message; }
   render();
-  setTimeout(poll, S && S.build.running ? 500 : 1000);
+  setTimeout(poll, S && (S.build.running || S.update?.busy) ? 500 : 1000);
 }
 
 // ---------------------------------------------------------------- the catalog
@@ -454,6 +478,10 @@ function bandFor() {
     if (d.status !== "verified") return {text: "Check your disc image first, then start the build."};
     return {text: "Start the build when you're ready."};
   }
+  if (screen === "updates") {
+    const u = S.update;
+    return {text: u.message || "Press CHECK NOW to check GitHub for updates.", bad: u.status === "error"};
+  }
   if (S.settings.locked) return {text: LOCKED};
   if (screen === "mods") return {text: "Texture pack changes apply the next time the game starts."};
   const r = selRow();
@@ -466,7 +494,7 @@ function bandFor() {
 
 // ---------------------------------------------------------------- rendering
 function render() {
-  if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, mods: renderMods, settings: renderSettings})[screen]();
+  if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, mods: renderMods, settings: renderSettings, updates: renderUpdates})[screen]();
   const band = bandFor(), el = $("#band");
   el.classList.toggle("bad", !!band.bad);
   setText(el.firstChild, band.text);
@@ -488,12 +516,26 @@ function renderTitle() {
   setText(tag, hdOn ? `HD ${hdScale}` : (tpOn && S.texture_pack.files > 0 ? "PACK" : "OFF"));
   tag.classList.toggle("off", !hdOn && !(tpOn && S.texture_pack.files > 0));
 
+  const u = S.update, utag = $("#t-utag");
+  let utext = "", ucls = "tag";
+  if (u) {
+    if (u.status === "checking") { utext = "CHECKING"; ucls = "tag warn"; }
+    else if (u.busy) { utext = "UPDATING"; ucls = "tag warn"; }
+    else if (u.status === "available" && u.latest_version) { utext = `v${u.latest_version.toUpperCase()}`; ucls = "tag"; }
+    else if (u.status === "up_to_date" || u.status === "installed") { utext = "LATEST"; ucls = "tag ok"; }
+  }
+  setText(utag, utext);
+  utag.className = ucls;
+
   const rr = findRow("renderer"), rel = isRelease();
   setText($("#t-asm-sub"), rel ? "Disc image setup" : "Disc image and build");
   setText($("#t-foot"), rel ? "Requires your own disc image · no game assets included" : "Build from your own disc · nothing is downloaded");
-  const buildWord = rel
-    ? (b.exists ? [`v${S.game.version} READY`, "ok"] : ["MISSING", "bad"])
-    : (b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"]);
+  const updAvail = u && u.status === "available" && u.latest_version;
+  const buildWord = updAvail && !b.running
+    ? [`v${u.latest_version} AVAIL`, "warn"]
+    : rel
+      ? (b.exists ? [`v${S.game.version} READY`, "ok"] : ["MISSING", "bad"])
+      : (b.running ? [`BUILDING ${b.percent}%`, "warn"] : b.exists ? [`v${S.game.version} BUILT`, "ok"] : ["NOT BUILT", ph === "failed" ? "bad" : "warn"]);
   setHTML($("#t-stat"),
     `<tr><td>Disc image</td><td class="${d.status === "verified" ? "ok" : d.status === "missing" ? "warn" : "bad"}">${DISC_WORD[d.status] || esc(d.status)}</td></tr>` +
     `<tr><td>Region</td><td>${esc(d.region || "—")}</td></tr>` +
@@ -634,6 +676,77 @@ function renderMods() {
   setText($("#m-foot"), tp.exists && tp.files > 0 ? `${hdLabel} · ${tp.files} custom file${tp.files === 1 ? "" : "s"}` : hdLabel);
 }
 
+function renderUpdates() {
+  const u = S.update || {};
+  setText($("#u-repo"), (u.repo || "").toUpperCase());
+  setHTML($("#u-meta"),
+    `<em>Repository:</em> ${esc(u.repo || "Not configured")}<br>` +
+    `Package: ${esc(u.package_label || "—")}`);
+
+  let latestCls = "wait", latestTxt = "NOT CHECKED";
+  if (u.status === "checking") { latestCls = "run"; latestTxt = "CHECKING…"; }
+  else if (u.status === "error") { latestCls = "fail"; latestTxt = "CHECK FAILED"; }
+  else if (u.status === "available" && u.latest_version) { latestCls = "run"; latestTxt = `v${u.latest_version} AVAILABLE`; }
+  else if (u.status === "installed" && u.latest_version) { latestCls = "done"; latestTxt = `v${u.latest_version} INSTALLED`; }
+  else if (u.status === "up_to_date") { latestCls = "done"; latestTxt = u.latest_version ? `v${u.latest_version} (UP TO DATE)` : "NO RELEASES"; }
+  else if (u.busy && u.latest_version) { latestCls = "run"; latestTxt = `v${u.latest_version} UPDATING`; }
+
+  let pkgCls = "wait", pkgTxt = "—";
+  if (u.asset_name) {
+    pkgCls = u.can_install ? "done" : "run";
+    const mb = u.asset_size ? ` (${(u.asset_size / 1e6).toFixed(1)} MB)` : "";
+    pkgTxt = `${u.asset_name}${mb}`;
+  } else if (u.latest_version) {
+    pkgCls = "fail";
+    pkgTxt = "NONE FOR THIS PLATFORM";
+  }
+
+  setHTML($("#u-list"),
+    `<div class="row done"><div class="dot"></div><div class="nm">Installed version</div><div class="right">v${esc(u.current_version || S.game.version)}</div></div>` +
+    `<div class="row ${latestCls}"><div class="dot"></div><div class="nm">Latest GitHub release</div><div class="right">${esc(latestTxt)}</div></div>` +
+    `<div class="row ${pkgCls}"><div class="dot"></div><div class="nm">Release package</div><div class="right">${esc(pkgTxt)}</div></div>`);
+
+  let bodyHtml = "";
+  if (u.busy && u.status !== "checking") {
+    const pct = u.status === "downloading"
+      ? (u.total > 0 ? Math.max(0, Math.min(100, Math.round(100 * u.downloaded / u.total))) : 0)
+      : 100;
+    bodyHtml =
+      `<div class="label">INSTALLING UPDATE<span>${esc((u.status || "").toUpperCase())}</span></div>` +
+      `<div style="display:flex;align-items:baseline;gap:18px"><div class="bigpct" style="font-size:52px">${pct}<small style="font-size:20px">%</small></div><div class="note">${esc(u.message)}</div></div>` +
+      `<div class="bar"><i style="width:${pct}%"></i></div>` +
+      `<div class="nt msg">The download is verified with SHA-256 before replacing any files.</div>`;
+  } else if (u.status === "error") {
+    bodyHtml =
+      `<div class="label">ERROR DETAILS</div>` +
+      `<div class="log" style="flex:1;justify-content:flex-start;color:#ffd3c0"><div>${esc(u.error || u.message)}</div></div>`;
+  } else {
+    const notes = (u.notes && u.notes.length)
+      ? u.notes.map(l => `<div>${esc(l)}</div>`).join("")
+      : `<div>${esc(u.status === "checking" ? "Contacting api.github.com…" : (u.install_block_reason && u.status === "available" ? u.install_block_reason : "Press CHECK NOW to query GitHub Releases, or OPEN RELEASES to view them in your browser."))}</div>`;
+    bodyHtml =
+      `<div class="label">RELEASE NOTES</div>` +
+      `<div class="log" style="flex:1;justify-content:flex-start">${notes}</div>`;
+  }
+  setHTML($("#u-body"), bodyHtml);
+
+  let actHtml = "";
+  if (u.busy && u.status !== "checking") {
+    actHtml = `<button class="btn" data-nav data-act="updateCancel">CANCEL</button>`;
+  } else if (u.status === "available" && u.can_install && !S.game_running) {
+    actHtml =
+      `<button class="btn" data-nav data-act="updateCheck">CHECK AGAIN</button>` +
+      `<button class="btn" data-nav data-act="updateOpen">OPEN RELEASE</button>` +
+      `<button class="btn primary" data-nav data-act="updateInstall">UPDATE NOW</button>`;
+  } else {
+    const primaryCheck = u.status === "idle" || u.status === "error";
+    actHtml =
+      `<button class="btn${primaryCheck ? " primary" : ""}" data-nav data-act="updateCheck" aria-disabled="${u.status === "checking"}">${u.status === "checking" ? "CHECKING…" : "CHECK NOW"}</button>` +
+      `<button class="btn" data-nav data-act="updateOpen">${u.latest_version ? "OPEN RELEASE" : "OPEN RELEASES"}</button>`;
+  }
+  setHTML($("#u-act"), actHtml);
+}
+
 function selRow() {
   const el = $$("[data-nav]", $("#settings"))[sel.settings];
   return el && el.dataset.key ? findRow(el.dataset.key) : null;
@@ -724,6 +837,11 @@ function show(s) {
   render();
   if (s === "title" && S && !S.ready && sel.title === 0) sel.title = 1;     // SORTIE can't be used yet: start on ASSEMBLY
   if (s === "build") { const i = navItems().findIndex(e => e.matches(".primary")); if (i >= 0) sel.build = i; }
+  if (s === "updates") {
+    if (S && S.update && S.update.status === "idle" && S.update.repo) ACT.updateCheck();
+    const i = navItems().findIndex(e => e.matches(".primary"));
+    if (i >= 0) sel.updates = i;
+  }
   applySel(true);
 }
 function switchTab(d) {
@@ -838,6 +956,22 @@ const ACT = {
   },
   tab(el) { switchTab(+el.dataset.d); },
   tabto(el) { tab = +el.dataset.i; sel.settings = 0; binding = null; render(); applySel(true); },
+  async updateCheck() {
+    const j = await post("update/check");
+    if (j && j.update) { S.update = j.update; render(); }
+  },
+  async updateInstall() {
+    const j = await post("update/install");
+    if (j && j.update) { S.update = j.update; render(); }
+  },
+  async updateCancel() {
+    await post("update/cancel");
+    flash("Cancelling download…");
+  },
+  async updateOpen() {
+    const j = await post("update/open");
+    if (j) flash("Opened GitHub releases in your browser.");
+  },
   back() { act("back"); },
   default() { act("default"); },
 };

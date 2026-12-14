@@ -116,6 +116,13 @@ jobs:
       - name: Run ps2host_tests
         run: ./build/host-tests/ps2host_tests
 
+      - name: Build and run AC2 GitHub updater tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            games/ac2/port/github_updater.cpp games/ac2/port/test_github_updater.cpp \
+            -o build/host-tests/test_github_updater
+          ./build/host-tests/test_github_updater
+
       - name: Run ps2gpu_tests (Mesa lavapipe)
         run: |
           if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then

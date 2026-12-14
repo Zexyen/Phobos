@@ -128,6 +128,9 @@ class Validation(unittest.TestCase):
         ok(self.catalog, "hdr_paper_white", "100")
         ok(self.catalog, "hdr_paper_white", "200")
         ok(self.catalog, "hdr_paper_white", "400")
+        ok(self.catalog, "update_check", "on")
+        ok(self.catalog, "update_check", "off")
+        self.bad("update_check", "always")
         ok(self.catalog, "resolution", None)
         self.bad("nonsense", "1")
         self.bad(None, "1")
@@ -375,6 +378,15 @@ class Server(unittest.TestCase):
         self.assertEqual(self.request("POST", "/api/exit", {}), (200, b'{"ok": true}'))
         self.assertTrue(self.server.exit.wait(5))
 
+    def test_update_routes(self):
+        # Default make_launcher has no release.github configured -> 400 on check/open, 200 on cancel
+        self.assertEqual(self.request("POST", "/api/update/check", {})[0], 400)
+        self.assertEqual(self.request("POST", "/api/update/open", {})[0], 400)
+        self.assertEqual(self.request("POST", "/api/update/cancel", {}), (200, b'{"ok": true}'))
+        state = json.loads(self.request("GET", "/api/state")[1])
+        self.assertIn("update", state)
+        self.assertEqual(state["update"]["status"], "idle")
+
 
 class Pipeline(unittest.TestCase):
     """The runner with each tool replaced by a tiny command."""
@@ -460,6 +472,265 @@ class Pipeline(unittest.TestCase):
                 for _ in range(50):                 # (the child too: its whole group)
                     os.killpg(orphan.pid, 0)
                     time.sleep(0.05)
+
+
+class GitHubUpdater(unittest.TestCase):
+    def test_compare_versions_semver_and_prerelease(self):
+        cmp = affogato.compare_versions
+        self.assertEqual(cmp("0.1-beta", "v0.1-beta"), 0)
+        self.assertEqual(cmp("0.1", "0.1.0"), 0)
+        self.assertLess(cmp("0.0.1-dev", "0.1-beta"), 0)
+        self.assertLess(cmp("0.1-alpha", "0.1-beta"), 0)
+        self.assertLess(cmp("0.1-beta", "0.1-beta.2"), 0)
+        self.assertLess(cmp("0.1-beta.2", "0.1-beta.10"), 0)
+        self.assertLess(cmp("0.1-beta", "0.1-rc.1"), 0)
+        self.assertLess(cmp("0.1-beta", "0.1.0"), 0)
+        self.assertLess(cmp("0.1-beta", "0.1"), 0)
+        self.assertLess(cmp("0.1.0", "0.2-alpha"), 0)
+        self.assertGreater(cmp("0.2-beta", "0.1-beta"), 0)
+
+    def test_asset_matching_and_sha256sums_and_safety(self):
+        self.assertEqual(affogato.expected_asset_name("AC2-PC", "v0.2-beta", "windows", False),
+                         "AC2-PC-0.2-beta-windows-x64.zip")
+        self.assertEqual(affogato.expected_asset_name("AC2-PC", "0.2-beta", "linux", False),
+                         "AC2-PC-0.2-beta-linux-x64.tar.gz")
+        self.assertEqual(affogato.expected_asset_name("AC2-PC", "0.2-beta", "linux", True),
+                         "AC2-PC-0.2-beta-linux-x64.AppImage")
+        sums = (
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  AC2-PC-0.2-beta-windows-x64.zip\n"
+            "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB *./AC2-PC-0.2-beta-linux-x64.tar.gz\n"
+        )
+        self.assertEqual(affogato.parse_sha256sums(sums, "AC2-PC-0.2-beta-windows-x64.zip"), "a" * 64)
+        self.assertEqual(affogato.parse_sha256sums(sums, "AC2-PC-0.2-beta-linux-x64.tar.gz"), "b" * 64)
+        self.assertEqual(affogato.parse_sha256sums(sums, "missing.zip"), "")
+        self.assertTrue(affogato.is_safe_archive_member("AC2-PC-0.2-beta/ac2"))
+        self.assertFalse(affogato.is_safe_archive_member("../evil"))
+        self.assertFalse(affogato.is_safe_archive_member("a/../../evil"))
+        self.assertFalse(affogato.is_safe_archive_member("/etc/passwd"))
+        self.assertFalse(affogato.is_safe_archive_member("C:\\Windows\\evil.dll"))
+
+    def test_select_release_skips_drafts_and_picks_newest(self):
+        releases = [
+            {"tag_name": "v9.9.9", "draft": True, "assets": []},
+            {
+                "tag_name": "v0.2-beta",
+                "draft": False,
+                "prerelease": True,
+                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "body": "### Highlights\n- Added updater\n- Faster VU1\n",
+                "assets": [
+                    {
+                        "name": "AC2-PC-0.2-beta-linux-x64.tar.gz",
+                        "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/AC2-PC-0.2-beta-linux-x64.tar.gz",
+                        "size": 1234,
+                        "digest": "sha256:" + ("c" * 64),
+                    },
+                    {
+                        "name": "SHA256SUMS.txt",
+                        "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/SHA256SUMS.txt",
+                    },
+                ],
+            },
+            {
+                "tag_name": "v0.1-beta",
+                "draft": False,
+                "assets": [],
+            },
+        ]
+        picked = affogato.select_release(releases, "0.1-beta", "AC2-PC", platform="linux", is_appimage=False)
+        self.assertTrue(picked["update_available"])
+        self.assertEqual(picked["release"]["version"], "0.2-beta")
+        self.assertEqual(picked["release"]["asset_name"], "AC2-PC-0.2-beta-linux-x64.tar.gz")
+        self.assertEqual(picked["release"]["sha256"], "c" * 64)
+        self.assertEqual(picked["release"]["notes"], ["Highlights", "\u2022 Added updater", "\u2022 Faster VU1"])
+
+        same = affogato.select_release(releases, "0.2-beta", "AC2-PC", platform="linux", is_appimage=False)
+        self.assertFalse(same["update_available"])
+
+    @unittest.skipIf(affogato.PLATFORM == "windows", "tar.gz and AppImage install tests run on POSIX")
+    def test_release_mode_check_and_install_tarball_and_sha_mismatch(self):
+        import hashlib
+        import io
+        import tarfile
+
+        with tempfile.TemporaryDirectory() as root:
+            game = os.path.join(root, "games", "ac2")
+            os.makedirs(game)
+            with open(os.path.join(game, "game.json"), "w") as handle:
+                json.dump({
+                    "title": "Armored Core 2",
+                    "version": "0.1-beta",
+                    "iso": "missing.iso",
+                    "executable": "SLUS_200.14",
+                    "release": {"name": "AC2-PC", "github": "Zexyen/ac2recomp"},
+                }, handle)
+            exe_dir = os.path.join(root, "bin")
+            os.makedirs(exe_dir)
+            exe = os.path.join(exe_dir, "ac2")
+            with open(exe, "wb") as handle:
+                handle.write(b"old-binary")
+            with open(os.path.join(exe_dir, "pc_settings.ini"), "w") as handle:
+                handle.write("# keep me\nresolution=4x\n")
+
+            buf = io.BytesIO()
+            with tarfile.open(fileobj=buf, mode="w:gz") as tf:
+                for name, payload, mode in (
+                    ("AC2-PC-0.2-beta/ac2", b"new-binary-v2", 0o755),
+                    ("AC2-PC-0.2-beta/README.txt", b"hello v2", 0o644),
+                ):
+                    info = tarfile.TarInfo(name)
+                    info.size = len(payload)
+                    info.mode = mode
+                    tf.addfile(info, io.BytesIO(payload))
+            archive_bytes = buf.getvalue()
+            archive_sha = hashlib.sha256(archive_bytes).hexdigest()
+
+            releases_json = json.dumps([{
+                "tag_name": "v0.2-beta",
+                "draft": False,
+                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "body": "### Release\n- Works!",
+                "assets": [{
+                    "name": "AC2-PC-0.2-beta-linux-x64.tar.gz",
+                    "browser_download_url": "https://example.invalid/AC2-PC-0.2-beta-linux-x64.tar.gz",
+                    "size": len(archive_bytes),
+                    "digest": "sha256:" + archive_sha,
+                }],
+            }]).encode("utf-8")
+
+            def fake_get(url, ua, api_json=False, timeout=10.0, token="", cancel=None, on_chunk=None):
+                data = releases_json if api_json else archive_bytes
+                if on_chunk is not None:
+                    on_chunk(data, len(data))
+                    return b""
+                return data
+
+            # Dev mode blocks automatic in-place install
+            dev = affogato.Launcher(repo=affogato.REPO, game_dir=game, exe=exe, release=False)
+            self.assertFalse(dev.update_object()["can_install"])
+
+            rel = affogato.Launcher(repo=root, game_dir=game, exe=exe, release=True)
+            with mock.patch.object(affogato, "_github_get", side_effect=fake_get):
+                rel.check_update()
+                for _ in range(100):
+                    if not rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                st = rel.update_object()
+                self.assertEqual(st["status"], "available")
+                self.assertTrue(st["can_install"])
+                self.assertEqual(st["latest_version"], "0.2-beta")
+
+                rel.install_update()
+                for _ in range(100):
+                    if not rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                st = rel.update_object()
+                self.assertEqual(st["status"], "installed", st)
+                self.assertEqual(st["current_version"], "0.2-beta")
+            with open(exe, "rb") as handle:
+                self.assertEqual(handle.read(), b"new-binary-v2")
+            with open(os.path.join(exe_dir, "pc_settings.ini")) as handle:
+                self.assertIn("resolution=4x", handle.read())
+
+            # SHA-256 mismatch refuses to overwrite binary
+            bad_rel = affogato.Launcher(repo=root, game_dir=game, exe=exe, release=True)
+            bad_json = json.dumps([{
+                "tag_name": "v0.3-beta",
+                "draft": False,
+                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.3-beta",
+                "assets": [{
+                    "name": "AC2-PC-0.3-beta-linux-x64.tar.gz",
+                    "browser_download_url": "https://example.invalid/AC2-PC-0.3-beta-linux-x64.tar.gz",
+                    "size": len(archive_bytes),
+                    "digest": "sha256:" + ("0" * 64),
+                }],
+            }]).encode("utf-8")
+
+            def fake_bad_get(url, ua, api_json=False, timeout=10.0, token="", cancel=None, on_chunk=None):
+                data = bad_json if api_json else archive_bytes
+                if on_chunk is not None:
+                    on_chunk(data, len(data))
+                    return b""
+                return data
+
+            with mock.patch.object(affogato, "_github_get", side_effect=fake_bad_get):
+                bad_rel.check_update()
+                for _ in range(100):
+                    if not bad_rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                bad_rel.install_update()
+                for _ in range(100):
+                    if not bad_rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(bad_rel.update_object()["status"], "error")
+                self.assertIn("SHA-256", bad_rel.update_object()["error"])
+
+    @unittest.skipIf(affogato.PLATFORM != "linux", "AppImage replacement is Linux-specific")
+    def test_release_mode_appimage_update(self):
+        import hashlib
+
+        with tempfile.TemporaryDirectory() as root:
+            game = os.path.join(root, "games", "ac2")
+            os.makedirs(game)
+            with open(os.path.join(game, "game.json"), "w") as handle:
+                json.dump({
+                    "title": "Armored Core 2",
+                    "version": "0.1-beta",
+                    "iso": "missing.iso",
+                    "executable": "SLUS_200.14",
+                    "release": {"name": "AC2-PC", "github": "Zexyen/ac2recomp"},
+                }, handle)
+            ai_path = os.path.join(root, "AC2-PC-0.1-beta-linux-x64.AppImage")
+            with open(ai_path, "wb") as handle:
+                handle.write(b"old-appimage")
+            new_bytes = b"new-appimage-v2"
+            new_sha = hashlib.sha256(new_bytes).hexdigest()
+            sums = ("%s  AC2-PC-0.2-beta-linux-x64.AppImage\n" % new_sha).encode("utf-8")
+            releases_json = json.dumps([{
+                "tag_name": "v0.2-beta",
+                "draft": False,
+                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "assets": [
+                    {
+                        "name": "AC2-PC-0.2-beta-linux-x64.AppImage",
+                        "browser_download_url": "https://example.invalid/AC2-PC-0.2-beta-linux-x64.AppImage",
+                        "size": len(new_bytes),
+                    },
+                    {
+                        "name": "SHA256SUMS.txt",
+                        "browser_download_url": "https://example.invalid/SHA256SUMS.txt",
+                    },
+                ],
+            }]).encode("utf-8")
+
+            def fake_get(url, ua, api_json=False, timeout=10.0, token="", cancel=None, on_chunk=None):
+                data = releases_json if api_json else (sums if url.endswith("SHA256SUMS.txt") else new_bytes)
+                if on_chunk is not None:
+                    on_chunk(data, len(data))
+                    return b""
+                return data
+
+            rel = affogato.Launcher(repo=root, game_dir=game, exe=ai_path, release=True)
+            self.assertTrue(rel.is_appimage)
+            with mock.patch.object(affogato, "_github_get", side_effect=fake_get):
+                rel.check_update()
+                for _ in range(100):
+                    if not rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                rel.install_update()
+                for _ in range(100):
+                    if not rel.update_busy:
+                        break
+                    time.sleep(0.02)
+                self.assertEqual(rel.update_object()["status"], "installed")
+            with open(ai_path, "rb") as handle:
+                self.assertEqual(handle.read(), new_bytes)
+            self.assertTrue(os.access(ai_path, os.X_OK))
 
 
 if __name__ == "__main__":
