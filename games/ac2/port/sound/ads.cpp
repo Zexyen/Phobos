@@ -19,10 +19,10 @@
 #include <algorithm>
 #include <cstring>
 
+#include "mixer.h"
 #include "sound.h"
 
 #include "ps2host/disc.h"
-#include "ps2host/iop_sound.h"
 #include "ps2host/iop_vm.h"
 
 namespace ac2::sound::ads {
@@ -40,7 +40,7 @@ enum : u32 {  // and flags (the original's 0x4 stop request is never seen: adsSt
     kEnd = 0x100,        // the last data is in the ring
     kEndArmed = 0x8000,  // and the half before it has finished: the next event ends the stream
 };
-constexpr u32 kTransferLoop = 0x10, kTransferStop = 2;  // SdBlockTrans modes: WRITE|LOOP, STOP
+constexpr u32 kTransferLoop = 0x10;  // StartStream mode: WRITE|LOOP
 
 struct Channel {
     u32 buffer = 0;            // the ring, in IOP RAM
@@ -60,18 +60,16 @@ void ReadSectors(u32 lsn, u32 count, u32 address) {
 }
 
 void StopCore(u32 ch) {
-    SdBlockTrans(ch, kTransferStop, 0, 0);
-    SdSetParam(0x0F80 | ch, 0);  // BVOLL, BVOLR
-    SdSetParam(0x1080 | ch, 0);
+    mixer::StopStream(ch);
+    mixer::SetCoreStreamVolume(ch, 0, 0);
 }
 
 // The transfer from the ring's start; the core input's volume with it, unless an effect change restarts it.
 void Play(u32 ch, bool volume) {
     const Channel& a = channels[ch];
-    SdBlockTrans(ch, kTransferLoop, a.buffer, a.half * 2);
+    mixer::StartStream(ch, kTransferLoop, a.buffer, a.half * 2);
     if (!volume) return;
-    SdSetParam(0x0F80 | ch, a.volume_l);
-    SdSetParam(0x1080 | ch, a.volume_r);
+    mixer::SetCoreStreamVolume(ch, a.volume_l, a.volume_r);
 }
 
 }  // namespace
@@ -98,7 +96,7 @@ int SetWithLsn(u32 ch, u32 lsn, u32 buffer_size) {
     a.state = kHeaderPending;
     a.position = 0;
     a.flags = 0;
-    SdSetBlockHalfHandler(ch, OnHalf);
+    mixer::SetStreamHalfHandler(ch, OnHalf);
     setup_alive = true;
     return 0;
 }
@@ -159,12 +157,11 @@ int Pause(u32 ch) {
 int Close(u32 ch) {
     ch &= 1;
     Channel& a = channels[ch];
-    SdSetParam(0x0F80 | ch, 0);
-    SdSetParam(0x1080 | ch, 0);
+    mixer::SetCoreStreamVolume(ch, 0, 0);
     // The original waits for a playing stream to stop by itself - forever if
     // it loops - and frees the ring without forgetting it, so AC2's quit,
     // which closes channel 1 twice, frees it twice. Stop it, forget it.
-    if (a.state == kPlaying) SdBlockTrans(ch, kTransferStop, 0, 0);
+    if (a.state == kPlaying) mixer::StopStream(ch);
     if (a.buffer) Free(a.buffer);
     a.buffer = 0;
     a.state = kClosed;
@@ -203,12 +200,11 @@ void OnHalf(u32 core) {
         return;
     }
     if (a.flags & kVolumeDirty) {
-        SdSetParam(0x0F80 | core, a.volume_l);
-        SdSetParam(0x1080 | core, a.volume_r);
+        mixer::SetCoreStreamVolume(core, a.volume_l, a.volume_r);
         a.flags &= ~kVolumeDirty;
     }
-    // The half just finished: the one the SPU2 isn't reading.
-    const u32 dst = a.buffer + a.half * (1 - ((SdBlockTransStatus(core) >> 24) & 1));
+    // The half just finished: the one the mixer isn't reading.
+    const u32 dst = a.buffer + a.half * (1 - ((mixer::StreamStatus(core) >> 24) & 1));
     const s32 left = std::max(a.data_size - a.position, 0);  // never below 0: a stream shorter than the ring
     if (s32(a.half) < left) {
         ReadSectors(a.lsn, a.half >> 11, dst);
@@ -251,7 +247,7 @@ bool SelfCheck() {
         return ok && a.state == kReady && a.data_size == s32(kData) && a.lsn == 33 && IopU8(a.buffer) == 1 &&
                IopU8(a.buffer + 0xFFFF) == 32;
     };
-    auto finished = [&] { return a.buffer + a.half * (1 - ((SdBlockTransStatus(1) >> 24) & 1)); };
+    auto finished = [&] { return a.buffer + a.half * (1 - ((mixer::StreamStatus(1) >> 24) & 1)); };
 
     bool ok = set_up() && Start(1, 0) == 0 && a.state == kPlaying;
     OnHalf(1);  // a whole half: sectors 33..48

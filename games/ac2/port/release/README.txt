@@ -81,8 +81,9 @@ Known issues
   (discovered from your ELF and/or recorded manifests) and the runtime x86-64
   JIT for any unrecorded or dynamically loaded microcode; set PS2HOST_VU_JIT=0
   or pass --vu-interpret to compare against the interpreter.
-* Sound runs through a native host reimplementation of AC2's IOP sound stack;
-  set AC2_SOUND_VM=1 to compare against the original IOP modules in the VM.
+* Sound runs through a native host reimplementation of AC2's IOP sound stack
+  and a native 48 kHz host audio mixer; set AC2_SOUND_SPU2=1 to route through
+  the emulated SPU2 or AC2_SOUND_VM=1 to run the original IOP modules in the VM.
 
 
 Source and bug reports

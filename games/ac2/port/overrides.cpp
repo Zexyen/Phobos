@@ -64,10 +64,11 @@ void RegisterGameOverrides() {
     // The game's sound stack is four IOP modules: Sony's CSL MIDI sequencer
     // and hardware synth, the sdr driver, and From Software's FSIOPSND, which
     // drives them and streams the ADS music from the disc. They run natively
-    // (sound/sound.h), the same to the EE; the game's SifLoadModule of them
-    // then loads nothing. AC2_SOUND_VM=1 runs the originals in the IOP
-    // interpreter instead (iop_vm.h), in the order the game loads them: the
-    // reference for A/B runs of the native driver.
+    // (sound/sound.h) on a native 48 kHz host audio mixer (sound/mixer.cpp),
+    // the same to the EE; the game's SifLoadModule of them then loads nothing.
+    // AC2_SOUND_SPU2=1 routes the native driver through the emulated SPU2 as an
+    // A/B reference; AC2_SOUND_VM=1 runs the originals in the IOP interpreter
+    // instead (iop_vm.h), in the order the game loads them.
     if (std::getenv("AC2_SOUND_VM")) {
         ps2host::iop::RunModule("MODMIDI.IRX");
         ps2host::iop::RunModule("MODHSYN.IRX");

@@ -85,6 +85,7 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/sound/sdr.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/syn.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/seq.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/mixer.cpp
             ${AC2_SETTINGS_CATALOG_INC}
             ${AC2_SETTINGS_FONTS_INC}
             ${AC2_LAUNCHER_ART_INC})

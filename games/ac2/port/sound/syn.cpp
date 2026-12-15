@@ -26,18 +26,16 @@
  * same voice, which the SPU2 model orders by call already.
  */
 
+#include "mixer.h"
 #include "sound.h"
 
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
 
-#include "ps2host/iop_sound.h"
-
 namespace ac2::sound::syn {
 namespace {
 
-using namespace ps2host::iop;
 using namespace hd;
 
 constexpr u16 kPortaUp = 2, kPortaDown = 4, kPending = 8, kDamped = 0x100, kHeld = 0x200;  // Voice::flags
@@ -109,7 +107,6 @@ Port ports[kPorts];
 Voice pool[2][24];
 List free_list[2], active[2], pending[2];
 u32 koff[2];       // the voices keyed off on each core since the tick's key-ons
-u32 vmix[4][2];    // VMIXL, VMIXR, VMIXEL, VMIXER as written: they start at 0, not the SPU2's
 bool mono;
 bool scan_token;   // an ENVX scan may still free voices this tick
 u8 status[kVoiceStatusSize];
@@ -153,7 +150,6 @@ s8 S8(u32 address) { return s8(IopU8(address)); }
 s8 Pan(u8 value) { return std::max<s8>(s8(value - 0x40), -63); }
 u8 Scale(u8 value) { return u8(value * 128 / 127); }  // 0..127 to 0..128
 
-u32 Vreg(const Voice* v) { return v->core | v->vn << 1; }
 u32 Bit(const Voice* v) { return 1u << v->vn; }
 u8& State(const Voice* v) { return status[8 + v->core * 24 + v->vn]; }
 void SetState(const Voice* v, u8 state) { State(v) = (State(v) & 0x8F) | state; }
@@ -186,7 +182,7 @@ void Free(Voice* v) {
 
 void KeyOff(const Voice* v) {
     koff[v->core] |= Bit(v);
-    SdSetSwitch(v->core | 0x1600, koff[v->core]);
+    mixer::KeyOff(v->core, koff[v->core]);
 }
 
 /* A voice off its channel's A or B list (unlinked, held flags cleared): a
@@ -207,8 +203,7 @@ void WriteVolume(Voice* v) {
     if (l == v->last_l && r == v->last_r) return;
     v->last_l = u16(l);
     v->last_r = u16(r);
-    SdSetParam(Vreg(v), l);
-    SdSetParam(Vreg(v) | 0x100, r);
+    mixer::SetVoiceVolume(v->core, v->vn, u16(l), u16(r));
 }
 
 /* Linear pan: the far side's gain falls from 0x80 at the centre to 0 at 63. */
@@ -241,7 +236,7 @@ void UpdatePitch(Voice* v) {
         }
     }
     const u32 pitch = Note2Pitch(IopU8(v->smpl + smpl::kBaseNote), u16(note), s16(fine));
-    SdSetParam(Vreg(v) | 0x200, u16((pitch * v->rate) >> 16));
+    mixer::SetVoicePitch(v->core, v->vn, u16((pitch * v->rate) >> 16));
 }
 
 /* An ADSR field moved by how far the key is from a centre: the sample's
@@ -256,7 +251,7 @@ u16 KeyFollow(u16 adsr, u8 key, u32 follow, u32 mask, u32 shift) {
 /* §8.5, in its libsd order. */
 void KeyOn(Voice* v) {
     const Channel& ch = *v->ch;
-    const u32 core = v->core, vreg = Vreg(v), bit = Bit(v), sm = v->smpl;
+    const u32 core = v->core, vn = v->vn, sm = v->smpl;
     const u32 product = IopU8(v->prog + prog::kVolume) * IopU8(v->split + split::kVolume) *
                         IopU8(sm + smpl::kVolume) * u32(v->vel);
     v->note_vol = u16(s32(product) / 16384);
@@ -275,21 +270,17 @@ void KeyOn(Voice* v) {
     v->rate = u32((u64(IopU16(v->vagi + vagi::kRate)) << 16) * 0x057619F1 >> 42);  // rate * 65536 / 48000
     SetBend(v, v->bend_ovr & 0x8000 ? ch.bend : s16(v->bend_ovr - 0x2000));
     UpdatePitch(v);
-    SdSetAddr(vreg | 0x2040, v->spu + IopU32(v->vagi + vagi::kBdOffset));
+    mixer::SetVoiceSample(core, vn, v->spu + IopU32(v->vagi + vagi::kBdOffset));
     const u8 key = v->key;
     const u32 kf = sm + smpl::kAdsrKeyFollow;  // pairs for AR, DR, SR, RR, SL
-    SdSetParam(vreg | 0x300,
-               KeyFollow(KeyFollow(KeyFollow(IopU16(sm + smpl::kAdsr1), key, kf, 0x7F, 8), key, kf + 2, 0xF, 4), key,
-                         kf + 8, 0xF, 0));
-    SdSetParam(vreg | 0x400, KeyFollow(KeyFollow(IopU16(sm + smpl::kAdsr2), key, kf + 4, 0x7F, 6), key, kf + 6, 0x1F, 0));
-    SdSetSwitch(core | 0x1400, 0);  // NON: no noise voices
+    const u16 adsr1 = KeyFollow(KeyFollow(KeyFollow(IopU16(sm + smpl::kAdsr1), key, kf, 0x7F, 8), key, kf + 2, 0xF, 4),
+                                key, kf + 8, 0xF, 0);
+    const u16 adsr2 = KeyFollow(KeyFollow(IopU16(sm + smpl::kAdsr2), key, kf + 4, 0x7F, 6), key, kf + 6, 0x1F, 0);
+    mixer::SetVoiceAdsr(core, vn, adsr1, adsr2);
+    mixer::SetNoiseMask(core, 0);  // NON: no noise voices
     const u8 attr = IopU8(sm + smpl::kSpuAttr);
-    for (u32 k = 0; k < 4; k++) vmix[k][core] = attr >> k & 1 ? vmix[k][core] | bit : vmix[k][core] & ~bit;
-    SdSetSwitch(core | 0x1800, vmix[0][core]);
-    SdSetSwitch(core | 0x1A00, vmix[1][core]);
-    SdSetSwitch(core | 0x1900, vmix[2][core]);
-    SdSetSwitch(core | 0x1B00, vmix[3][core]);
-    SdSetSwitch(core | 0x1500, bit);
+    mixer::SetVoiceRouting(core, vn, (attr & 1) != 0, (attr & 2) != 0, (attr & 4) != 0, (attr & 8) != 0);
+    mixer::KeyOn(core, vn);
     v->grace = 3;
     v->flags &= ~kPending;
     SetState(v, 0x20);
@@ -314,10 +305,10 @@ bool Silent(Voice* v, u32 endx, u16& envx) {
 bool ScanAndFree() {
     bool freed = false;
     for (u32 core = 0; core < 2; core++) {
-        const u32 endx = SdGetSwitch(core | 0x1700);
+        const u32 endx = mixer::GetCoreEndMask(core);
         for (size_t i = active[core].v.size(); i-- > 0;) {
             Voice* v = active[core].v[i];
-            v->envx = u16(SdGetParam(Vreg(v) | 0x500));
+            v->envx = mixer::GetVoiceEnv(core, v->vn);
             if (Silent(v, endx, v->envx)) {
                 Free(v);
                 freed = true;
@@ -405,7 +396,7 @@ bool StealInPort(Port& port) {
     }
     if (!victim) return false;
     KeyOff(victim);
-    SdSetParam(Vreg(victim) | 0x400, 0xC021);
+    mixer::SetVoiceAdsr2(victim->core, victim->vn, 0xC021);
     Free(victim);
     return true;
 }
@@ -538,7 +529,7 @@ void AllSoundOff(Channel& ch) {
         while (!list->empty()) {
             Voice* v = list->v.back();
             KeyOff(v);
-            SdSetParam(Vreg(v) | 0x400, 0xC021);
+            mixer::SetVoiceAdsr2(v->core, v->vn, 0xC021);
             Free(v);
         }
     }
@@ -556,20 +547,20 @@ void Bend(Channel& ch, u8 msb, u8 lsb) {
 void ReverbType(u8 lsb, u8 value) {
     if (value >= 10 || (lsb != 0 && lsb != 0x10)) return;
     u32 e[6];
-    SdGetEffectAttr(lsb >> 4 & 1, e);
-    SdSetEffectAttr(lsb >> 4 & 1, value | 0x100u, s16(e[2]), s16(e[3]), e[4], e[5]);
+    mixer::GetEffect(lsb >> 4 & 1, e);
+    mixer::SetEffect(lsb >> 4 & 1, value | 0x100u, s16(e[2]), s16(e[3]), e[4], e[5]);
 }
 void ReverbParam(u8 lsb, u8 value) {
     if (lsb & 0xE0) return;
     u32 e[6];
-    SdGetEffectAttr(lsb >> 4 & 1, e);
+    mixer::GetEffect(lsb >> 4 & 1, e);
     switch (lsb & 0xF) {
     case 0: e[2] = e[3] = u32(s16(value << 8)); break;
     case 1: e[2] = e[3] = u32(s16(-(value << 8))); break;
     case 2: e[4] = value; break;
     case 3: e[5] = value; break;
     }
-    SdSetEffectAttr(lsb >> 4 & 1, e[1], s16(e[2]), s16(e[3]), e[4], e[5]);
+    mixer::SetEffect(lsb >> 4 & 1, e[1], s16(e[2]), s16(e[3]), e[4], e[5]);
 }
 
 void ResetControllers(Channel& ch);
@@ -713,7 +704,7 @@ u32 StartPendingVoices() {
     for (u32 core = 0; core < 2; core++) {
         for (size_t i = pending[core].v.size(); i-- > 0;) {
             Voice* v = pending[core].v[i];
-            if (u16(SdGetParam(Vreg(v) | 0x500)) >= 1000) {
+            if (mixer::GetVoiceEnv(core, v->vn) >= 1000) {
                 waiting++;
                 continue;
             }
@@ -729,11 +720,11 @@ u32 StartPendingVoices() {
 u32 UpdateVoices() {
     u32 n = 0;
     for (u32 core = 0; core < 2; core++) {
-        const u32 endx = SdGetSwitch(core | 0x1700);
+        const u32 endx = mixer::GetCoreEndMask(core);
         for (size_t i = active[core].v.size(); i-- > 0;) {
             Voice* v = active[core].v[i];
             if (scan_token) {
-                u16 envx = u16(SdGetParam(Vreg(v) | 0x500));
+                u16 envx = mixer::GetVoiceEnv(core, v->vn);
                 if (Silent(v, endx, envx)) {
                     Free(v);
                     continue;
@@ -779,8 +770,8 @@ void Init() {
             v.core_list = &free_list[core];
         }
         koff[core] = 0;
-        for (auto& mask : vmix) mask[core] = 0;
     }
+    mixer::ResetVoiceRouting();
     mono = false;
     scan_token = true;
     for (auto& stream : streams) stream.size = 0;
@@ -872,10 +863,9 @@ int SetEffectAttr(const u8* attr) {
         return x;
     };
     const u32 core = word(0), mode = word(4), type = (mode & 0xF) <= 10 ? mode & 0xF : 0;
-    SdSetEffectAttr(core, type | (mode & 0x100), half(8), half(0xA), word(0xC), word(0x10));
-    SdSetCoreAttr((core & 0xFFFF) | 2, type != 0);  // EFFECT_ENABLE
-    SdSetParam((core & 0xFFFF) | 0xB80, u16(half(0x14)));  // EVOLL
-    SdSetParam((core & 0xFFFF) | 0xC80, u16(half(0x16)));  // EVOLR
+    mixer::SetEffect(core, type | (mode & 0x100), half(8), half(0xA), word(0xC), word(0x10));
+    mixer::SetCoreEffectEnabled(core, type != 0);
+    mixer::SetCoreEffectVolume(core, u16(half(0x14)), u16(half(0x16)));
     return 0;
 }
 

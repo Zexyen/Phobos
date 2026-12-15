@@ -34,9 +34,13 @@ The port runs its own version of all four (`port/sound`).
   BlockTransStatus (0x8100) for its position.
 - In the IOP interpreter, MIDI BGM ran 1.9% slow (the hard timer dropped
   ticks). Native runs at the right tempo.
-- A/B: `AC2_SOUND_VM=1` runs the original modules; `PS2HOST_SD_LOG=<file>`
-  logs every libsd call either way, and `engine/tools/sdlogdiff.py` compares
-  two logs.
+- A/B: by default, the native driver runs on a dedicated host audio mixer
+  (`port/sound/mixer.cpp`: pre-decoded VAG cache, active-voice Gaussian/ADSR
+  mixing, zero-copy ADS/SDR PCM streams, host-buffer 24 kHz reverb) registered
+  via `ps2host::iop::SetNativeAudioMixer`, bypassing the software-emulated
+  SPU2. Set `AC2_SOUND_SPU2=1` to run the same native driver through `libsd`
+  and the emulated SPU2 (`PS2HOST_SD_LOG=<file>` + `engine/tools/sdlogdiff.py`),
+  or `AC2_SOUND_VM=1` to run the original IOP modules in the interpreter.
 
 ## Camera and Controls
 
