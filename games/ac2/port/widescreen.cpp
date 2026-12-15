@@ -1610,8 +1610,17 @@ void MenuAcDrawOverride(lifted::Context& c) {
 }
 
 void Path2MenuFilter(u32* words, u32 count, u32 from) {
+    if (count < 4) return;
+    // Fast skip for pure IMAGE uploads (texture/CLUT transfers over DIRECT/DIRECTHL):
+    // RewriteGifStream leaves IMAGE payloads untouched, so avoid aspect lookup & scan.
+    const u64 tag_lo = u64(words[0]) | (u64(words[1]) << 32);
+    const u32 flg = u32((tag_lo >> 58) & 3u);
+    if (flg >= 2u) {
+        const u32 nloop = u32(tag_lo & 0x7FFFu);
+        if ((1u + nloop) * 4u >= count) return;
+    }
     const AspectScale s = CurrentAspectScale();
-    if (!s.active || count < 4) return;
+    if (!s.active) return;
     DrawScope p2_scope;
     p2_scope.mode = DrawMode::kAnchored2D;
     p2_scope.id.context = kCtxMenuPath2;
@@ -1620,7 +1629,7 @@ void Path2MenuFilter(u32* words, u32 count, u32 from) {
     p2_scope.id.cell[1] = '?';
     p2_scope.id.cell[2] = 0;
     p2_scope.is_path2_menu = true;
-    p2_scope.menu_span = g_menu_frame.FindSpan(from);
+    p2_scope.menu_span = g_menu_frame.spans.empty() ? nullptr : g_menu_frame.FindSpan(from);
     RewriteGifStream(words, count, s, p2_scope);
 }
 
