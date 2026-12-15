@@ -593,84 +593,6 @@ void FixHudSpriteStPacket(u32 packet_addr) {
     }
 }
 
-void FixHudClampInStream(u32* words, u32 word_count) {
-    if (word_count < 4) return;
-    const u32 qwords = word_count / 4;
-    u32 qi = 0;
-    while (qi < qwords) {
-        u32* tag_w = words + qi * 4;
-        const u64 tag_lo = u64(tag_w[0]) | (u64(tag_w[1]) << 32);
-        const u64 tag_hi = u64(tag_w[2]) | (u64(tag_w[3]) << 32);
-        ++qi;
-        const u32 nloop = u32(tag_lo & 0x7FFFu);
-        const u32 flg = u32((tag_lo >> 58) & 3u);
-        u32 nreg = u32((tag_lo >> 60) & 0xFu);
-        if (nreg == 0) nreg = 16;
-        if (nloop == 0) continue;
-        if (flg == 2 || flg == 3) {
-            qi += nloop;
-            continue;
-        }
-        if (flg == 0) {
-            if (qi + nloop * nreg > qwords) break;
-            for (u32 l = 0; l < nloop; ++l) {
-                for (u32 r = 0; r < nreg; ++r) {
-                    u32* qw = words + qi * 4;
-                    ++qi;
-                    const u32 reg = u32((tag_hi >> (4 * r)) & 0xFu);
-                    if (reg == 0xEu && (qw[2] & 0xFFu) == 0x08u && qw[0] == 0u && qw[1] == 0u) {
-                        // CLAMP_1 = 0 (REPEAT) -> 5 (CLAMP both S and T).
-                        qw[0] = 5u;
-                    }
-                }
-            }
-        } else if (flg == 1) {
-            qi += (nloop * nreg + 1) / 2;
-        }
-    }
-}
-
-// F_00232B90 (menu header/label text, e.g. LIST CHANGE / SELECT / EXIT) sets
-// u1 = u0 + glyph_width + 1, bleeding 1 texel into the neighboring glyph in the
-// menu font atlas (visible as vertical cyan bars after T and E at >1x or 16:9).
-void FixMenuHeaderTextUvs(u32* words, u32 word_count) {
-    if (word_count < 4) return;
-    const u32 qwords = word_count / 4;
-    u32 qi = 0;
-    while (qi < qwords) {
-        u32* tag_w = words + qi * 4;
-        const u64 tag_lo = u64(tag_w[0]) | (u64(tag_w[1]) << 32);
-        const u64 tag_hi = u64(tag_w[2]) | (u64(tag_w[3]) << 32);
-        ++qi;
-        const u32 nloop = u32(tag_lo & 0x7FFFu);
-        const u32 flg = u32((tag_lo >> 58) & 3u);
-        u32 nreg = u32((tag_lo >> 60) & 0xFu);
-        if (nreg == 0) nreg = 16;
-        if (nloop == 0) continue;
-        if (flg == 2 || flg == 3) {
-            qi += nloop;
-            continue;
-        }
-        if (flg == 0) {
-            if (qi + nloop * nreg > qwords) break;
-            if (nreg == 3 && (tag_hi & 0xFFFu) == 0x513u && (nloop & 1u) == 0u) {
-                for (u32 l = 0; l < nloop; l += 2) {
-                    u32* uv0 = words + (qi + l * 3u) * 4u;
-                    u32* uv1 = words + (qi + (l + 1u) * 3u) * 4u;
-                    const u32 u0 = uv0[0] & 0x3FFFu;
-                    const u32 u1 = uv1[0] & 0x3FFFu;
-                    if (u1 > u0 + 16u) {
-                        uv1[0] = (uv1[0] & ~0x3FFFu) | (u1 - 16u);
-                    }
-                }
-            }
-            qi += nloop * nreg;
-        } else if (flg == 1) {
-            qi += (nloop * nreg + 1) / 2;
-        }
-    }
-}
-
 struct ScopedDraw {
     DrawScope prev;
     explicit ScopedDraw(const DrawScope& next) : prev(g_scope) { g_scope = next; }
@@ -885,8 +807,13 @@ u64 TransformScissorReg(u64 val, const AspectScale& scale, Anchor anchor) {
     return u64(nx0 & 0x7FF) | (u64(nx1 & 0x7FF) << 16) | (u64(ny0 & 0x7FF) << 32) | (u64(ny1 & 0x7FF) << 48);
 }
 
-void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, const DrawScope& scope) {
-    if (!scale.active || word_count < 4) return;
+// Single-pass GIF stream rewriter: fuses aspect-ratio coordinate/scissor
+// rewriting with HUD CLAMP_1 fix (REPEAT -> CLAMP) and menu header glyph UV
+// bleed fix (F_00232B90) into one walk over the packet.
+void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, const DrawScope& scope,
+                      bool rewrite_aspect = true, bool fix_hud_clamp = false, bool fix_menu_header_uv = false) {
+    const bool do_aspect = rewrite_aspect && scale.active;
+    if ((!do_aspect && !fix_hud_clamp && !fix_menu_header_uv) || word_count < 4) return;
     const u32 qwords = word_count / 4;
     u32 qi = 0;
     int ofx_gs = kOfxMainGs;
@@ -897,7 +824,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
     batch.clear();
 
     auto flush = [&] {
-        if (!batch.empty()) {
+        if (do_aspect && !batch.empty()) {
             TransformPrimitiveBatch(batch, scale, scope, ofx_gs, ofy_gs, cur_textured);
             batch.clear();
         }
@@ -916,7 +843,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
         u32 nreg = u32((tag_lo >> 60) & 0xFu);
         if (nreg == 0) nreg = 16;
 
-        if (pre) {
+        if (do_aspect && pre) {
             flush();
             cur_textured = (prim & 0x10u) != 0;
         }
@@ -933,46 +860,68 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
         if (flg == 0) {
             // PACKED format: nloop * nreg quadwords.
             if (qi + nloop * nreg > qwords) break;
+            if (fix_menu_header_uv && nreg == 3 && (tag_hi & 0xFFFu) == 0x513u && (nloop & 1u) == 0u) {
+                // F_00232B90 sets u1 = u0 + glyph_width + 1, bleeding 1 texel
+                // into the neighboring glyph in the menu font atlas.
+                for (u32 l = 0; l < nloop; l += 2) {
+                    u32* uv0 = words + (qi + l * 3u) * 4u;
+                    u32* uv1 = words + (qi + (l + 1u) * 3u) * 4u;
+                    const u32 u0 = uv0[0] & 0x3FFFu;
+                    const u32 u1 = uv1[0] & 0x3FFFu;
+                    if (u1 > u0 + 16u) {
+                        uv1[0] = (uv1[0] & ~0x3FFFu) | (u1 - 16u);
+                    }
+                }
+            }
+            if (!do_aspect && !fix_hud_clamp) {
+                qi += nloop * nreg;
+                continue;
+            }
             for (u32 l = 0; l < nloop; ++l) {
                 for (u32 r = 0; r < nreg; ++r) {
                     u32* qw = words + qi * 4;
                     ++qi;
                     const u32 reg = u32((tag_hi >> (4 * r)) & 0xFu);
-                    if (reg == 0x4u || reg == 0x5u || reg == 0xCu || reg == 0xDu) {
+                    if (do_aspect && (reg == 0x4u || reg == 0x5u || reg == 0xCu || reg == 0xDu)) {
                         // PACKED XYZF2 / XYZ2 / XYZF3 / XYZ3: X in w[0][15:0], Y in w[1][15:0].
                         batch.push_back(VertexRef{&qw[0], &qw[1], false, int(qw[0] & 0xFFFFu), int(qw[1] & 0xFFFFu)});
                     } else if (reg == 0xEu) {
                         // A+D: 64-bit data in w[0..1], register address in w[2][7:0].
                         const u32 addr = qw[2] & 0xFFu;
-                        if (addr == 0x04u || addr == 0x05u || addr == 0x0Cu || addr == 0x0Du) {
-                            batch.push_back(VertexRef{&qw[0], &qw[0], true,
-                                                      int(qw[0] & 0xFFFFu), int((qw[0] >> 16) & 0xFFFFu)});
-                        } else if (addr == 0x18u || addr == 0x19u) {
-                            flush();
-                            ofx_gs = int(qw[0] & 0xFFFFu);
-                            ofy_gs = int(qw[1] & 0xFFFFu);
-                        } else if (addr == 0x40u || addr == 0x41u) {
-                            flush();
-                            const u64 val = u64(qw[0]) | (u64(qw[1]) << 32);
-                            Anchor a = scope.id.known() ? ps2host::hud::AnchorOf(scope.id) : Anchor::kCentre;
-                            if (scope.is_path2_menu) {
-                                a = Anchor::kCentre;
-                                if (MenuExtendedEnabled() && g_menu_frame.has_ac_3d && scale.sx < 1.0f) {
-                                    const int scax0 = int(val & 0x7FFu);
-                                    const int scax1 = int((val >> 16) & 0x7FFu);
-                                    if (scax1 <= 312) a = Anchor::kLeft;
-                                    else if (scax0 >= 312) a = Anchor::kRight;
+                        if (fix_hud_clamp && addr == 0x08u && qw[0] == 0u && qw[1] == 0u) {
+                            // CLAMP_1 = 0 (REPEAT) -> 5 (CLAMP both S and T).
+                            qw[0] = 5u;
+                        } else if (do_aspect) {
+                            if (addr == 0x04u || addr == 0x05u || addr == 0x0Cu || addr == 0x0Du) {
+                                batch.push_back(VertexRef{&qw[0], &qw[0], true,
+                                                          int(qw[0] & 0xFFFFu), int((qw[0] >> 16) & 0xFFFFu)});
+                            } else if (addr == 0x18u || addr == 0x19u) {
+                                flush();
+                                ofx_gs = int(qw[0] & 0xFFFFu);
+                                ofy_gs = int(qw[1] & 0xFFFFu);
+                            } else if (addr == 0x40u || addr == 0x41u) {
+                                flush();
+                                const u64 val = u64(qw[0]) | (u64(qw[1]) << 32);
+                                Anchor a = scope.id.known() ? ps2host::hud::AnchorOf(scope.id) : Anchor::kCentre;
+                                if (scope.is_path2_menu) {
+                                    a = Anchor::kCentre;
+                                    if (MenuExtendedEnabled() && g_menu_frame.has_ac_3d && scale.sx < 1.0f) {
+                                        const int scax0 = int(val & 0x7FFu);
+                                        const int scax1 = int((val >> 16) & 0x7FFu);
+                                        if (scax1 <= 312) a = Anchor::kLeft;
+                                        else if (scax0 >= 312) a = Anchor::kRight;
+                                    }
                                 }
+                                const u64 nv = TransformScissorReg(val, scale, a);
+                                qw[0] = u32(nv & 0xFFFFFFFFu);
+                                qw[1] = u32(nv >> 32);
+                            } else if (addr == 0x00u) {
+                                flush();
+                                cur_textured = (qw[0] & 0x10u) != 0;
+                            } else if (addr == 0x06u || addr == 0x07u) {
+                                // TEX0 change starts a new primitive group.
+                                flush();
                             }
-                            const u64 nv = TransformScissorReg(val, scale, a);
-                            qw[0] = u32(nv & 0xFFFFFFFFu);
-                            qw[1] = u32(nv >> 32);
-                        } else if (addr == 0x00u) {
-                            flush();
-                            cur_textured = (qw[0] & 0x10u) != 0;
-                        } else if (addr == 0x06u || addr == 0x07u) {
-                            // TEX0 change starts a new primitive group.
-                            flush();
                         }
                     }
                 }
@@ -985,6 +934,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
             if (qi + data_qwords > qwords) break;
             u32* base = words + qi * 4;
             qi += data_qwords;
+            if (!do_aspect) continue;
             for (u32 idx = 0; idx < total_entries; ++idx) {
                 const u32 reg = u32((tag_hi >> (4 * (idx % nreg))) & 0xFu);
                 if (reg == 0x4u || reg == 0x5u || reg == 0xCu || reg == 0xDu) {
@@ -1450,9 +1400,7 @@ void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void 
     std::memcpy(saved.data(), raw, byte_size);
 
     u32* words = reinterpret_cast<u32*>(raw);
-    if (fix_hud_clamp) FixHudClampInStream(words, word_count);
-    if (fix_menu_header_uv) FixMenuHeaderTextUvs(words, word_count);
-    if (need_aspect) RewriteGifStream(words, word_count, s, scope);
+    RewriteGifStream(words, word_count, s, scope, need_aspect, fix_hud_clamp, fix_menu_header_uv);
     orig(c);
 
     // Restore original guest memory so cached/reused buffers are never mutated.
@@ -1717,6 +1665,7 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrMenuVignette2, MenuVignette2Override, "AC2 widescreen menu clipped backdrop vignette");
     ps2host::Override(kAddrMenuAcDraw, MenuAcDrawOverride, "AC2 widescreen garage 3D AC detection");
     ps2host::SetPath2Filter(Path2MenuFilter);
+    ps2host::SetPath2FilterActive([] { return CurrentAspectScale().active; });
 
     // PC Settings (F1 / L3+R3) options for arbitrary aspect ratio and HUD corner layout.
     ps2host::PortOption aspect_opt;
