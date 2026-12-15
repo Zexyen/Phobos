@@ -340,7 +340,7 @@ jobs:
               DRAFT_FLAG=(--draft)
             fi
             gh release create "${TAG}" "${FILES[@]}" \
-              --title "AC2Recomp ${TAG}" \
+              --title "Phobos ${TAG}" \
               --generate-notes \
               "${DRAFT_FLAG[@]}"
           fi

@@ -26,7 +26,7 @@ struct Config {
     std::string title;           // "Armored Core 2"
     std::string version;         // "0.1-beta"
     std::string target;          // "ac2"
-    std::string github;          // "Zexyen/ac2recomp"
+    std::string github;          // "Zexyen/Phobos"
     std::string release_name;    // "AC2-PC"
     std::string exe_dir;         // directory containing the running executable
     std::string appimage_path;   // $APPIMAGE when running from a Linux AppImage

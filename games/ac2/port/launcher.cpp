@@ -275,7 +275,7 @@ public:
 #ifdef PS2HOST_GAME_GITHUB
         update_cfg_.github = PS2HOST_GAME_GITHUB;
 #else
-        update_cfg_.github = "Zexyen/ac2recomp";
+        update_cfg_.github = "Zexyen/Phobos";
 #endif
 #ifdef PS2HOST_GAME_RELEASE
         update_cfg_.release_name = PS2HOST_GAME_RELEASE;
@@ -1550,7 +1550,7 @@ private:
 
         float ly = 196.0f;
         ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
-                                 "Checks GitHub for newer AC2Recomp releases and installs them in place.",
+                                 "Checks GitHub for newer Phobos releases and installs them in place.",
                                  52.0f, ly, 360.0f, 90.0f, ui::kNoteText);
         ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
                                  "Updating replaces the port executable and keeps your disc setting, memory card, "

@@ -1,6 +1,6 @@
 <p align="center"><img src="docs/brand/patch/nest-program-phobos-patch-512.png" width="280" alt="Phobos, Nest Program mission patch"></p>
 
-# AC2Recomp (Phobos)
+# Phobos
 
 A native PC port of *Armored Core 2* (PS2, NTSC-U, SLUS-200.14), built by
 static recompilation. The game's MIPS code is lifted to C++, checked against
@@ -57,8 +57,8 @@ build output are generated from your disc and are never committed.
 Clone with the engine:
 
 ```sh
-git clone --recursive https://github.com/Zexyen/ac2recomp.git
-cd ac2recomp
+git clone --recursive https://github.com/Zexyen/Phobos.git
+cd Phobos
 ```
 
 Put your disc image at the repository root as `Armored Core 2 (USA).iso`
@@ -111,7 +111,7 @@ port actually use for AC2 is in [`launcher/settings.json`](launcher/settings.jso
 
 ## Brand
 
-The project's codename is **Phobos**, mission 02 of the **Nest Program**, which
+The project is named **Phobos**, mission 02 of the **Nest Program**, which
 aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
 
 - Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at

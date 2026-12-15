@@ -516,18 +516,18 @@ class GitHubUpdater(unittest.TestCase):
                 "tag_name": "v0.2-beta",
                 "draft": False,
                 "prerelease": True,
-                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "html_url": "https://github.com/Zexyen/Phobos/releases/tag/v0.2-beta",
                 "body": "### Highlights\n- Added updater\n- Faster VU1\n",
                 "assets": [
                     {
                         "name": "AC2-PC-0.2-beta-linux-x64.tar.gz",
-                        "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/AC2-PC-0.2-beta-linux-x64.tar.gz",
+                        "browser_download_url": "https://github.com/Zexyen/Phobos/releases/download/v0.2-beta/AC2-PC-0.2-beta-linux-x64.tar.gz",
                         "size": 1234,
                         "digest": "sha256:" + ("c" * 64),
                     },
                     {
                         "name": "SHA256SUMS.txt",
-                        "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/SHA256SUMS.txt",
+                        "browser_download_url": "https://github.com/Zexyen/Phobos/releases/download/v0.2-beta/SHA256SUMS.txt",
                     },
                 ],
             },
@@ -562,7 +562,7 @@ class GitHubUpdater(unittest.TestCase):
                     "version": "0.1-beta",
                     "iso": "missing.iso",
                     "executable": "SLUS_200.14",
-                    "release": {"name": "AC2-PC", "github": "Zexyen/ac2recomp"},
+                    "release": {"name": "AC2-PC", "github": "Zexyen/Phobos"},
                 }, handle)
             exe_dir = os.path.join(root, "bin")
             os.makedirs(exe_dir)
@@ -588,7 +588,7 @@ class GitHubUpdater(unittest.TestCase):
             releases_json = json.dumps([{
                 "tag_name": "v0.2-beta",
                 "draft": False,
-                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "html_url": "https://github.com/Zexyen/Phobos/releases/tag/v0.2-beta",
                 "body": "### Release\n- Works!",
                 "assets": [{
                     "name": "AC2-PC-0.2-beta-linux-x64.tar.gz",
@@ -639,7 +639,7 @@ class GitHubUpdater(unittest.TestCase):
             bad_json = json.dumps([{
                 "tag_name": "v0.3-beta",
                 "draft": False,
-                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.3-beta",
+                "html_url": "https://github.com/Zexyen/Phobos/releases/tag/v0.3-beta",
                 "assets": [{
                     "name": "AC2-PC-0.3-beta-linux-x64.tar.gz",
                     "browser_download_url": "https://example.invalid/AC2-PC-0.3-beta-linux-x64.tar.gz",
@@ -682,7 +682,7 @@ class GitHubUpdater(unittest.TestCase):
                     "version": "0.1-beta",
                     "iso": "missing.iso",
                     "executable": "SLUS_200.14",
-                    "release": {"name": "AC2-PC", "github": "Zexyen/ac2recomp"},
+                    "release": {"name": "AC2-PC", "github": "Zexyen/Phobos"},
                 }, handle)
             ai_path = os.path.join(root, "AC2-PC-0.1-beta-linux-x64.AppImage")
             with open(ai_path, "wb") as handle:
@@ -693,7 +693,7 @@ class GitHubUpdater(unittest.TestCase):
             releases_json = json.dumps([{
                 "tag_name": "v0.2-beta",
                 "draft": False,
-                "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+                "html_url": "https://github.com/Zexyen/Phobos/releases/tag/v0.2-beta",
                 "assets": [
                     {
                         "name": "AC2-PC-0.2-beta-linux-x64.AppImage",

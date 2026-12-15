@@ -87,7 +87,7 @@ Source and bug reports
 ----------------------
 
 Source code (original engine and port code only, no game material):
-  https://github.com/Zexyen/ac2recomp
+  https://github.com/Zexyen/Phobos
 
 
 Licences
