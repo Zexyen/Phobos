@@ -165,3 +165,28 @@ is layered in the engine:
   shaders requires capturing an AC2 `--vu-snapshot` locally from a disc image,
   deriving per-vertex GLSL via `engine/tools/vutrans/translate.py`, registering
   via `RegisterVuNative`, and verifying bit-for-bit with `PS2HOST_VU_NATIVE=check`.
+
+## FMVs (MPEG-2 / IPU)
+
+AC2's FMV player (`F_00269500`) follows Sony PS2 SDK `mpegstr`:
+
+- Video streams are MPEG-2 MP@ML 4:2:0 (`640x448` at 29.97 fps) inside `.PSS`
+  Program Streams, decoded through Sony's `libmpeg` (`sceMpeg*`), while movie
+  audio streams 48 kHz 16-bit stereo PCM over `SDRDRV` (RPC `0x80000701`) on
+  SPU2 Core 0 (`SdBlockTrans` / `SdBlockTransStatus`).
+- Its VBlank handler (`0x0026B350`) reads `GS_CSR.FIELD` and calls `0x0026B320`
+  to kick a ~107 KB GIF DMA chain (`0x1A4A0` bytes to the trailing sprite UV =
+  1,120 16x16 macroblock `IMAGE` transfers + a `640x224` field sprite). In the
+  emulated IPU path, `FmvFieldKickOverride` (`port/overrides.cpp`) patches the
+  odd field's sprite UV (`return 0x0026B450`, V `0x18..0x1C18` -> `0x08..0x1C08`)
+  to prevent 1-line vertical shake on progressive displays.
+- Native video path (`ps2host/native_video.h`): clean-room ISO/IEC 13818-2
+  decoder + `.PSS` demuxer + GPU YUV420 compute shader (`video_yuv.comp` /
+  `Display::PresentYuv420`), synced against SPU2 Core 0's monotonic 48 kHz
+  sample clock (`SdBlockTransPlayedSamples(0)`). When `sceMpeg` HLE is active
+  (`SceMpegNativeActive()`), `FmvFieldKickOverride` skips the 107 KB GIF field
+  kick and presents full progressive `640x448` frames directly on the GPU.
+- A/B toggle: `PS2HOST_NATIVE_VIDEO=0` (or `native_video=off` in settings)
+  reverts cleanly to emulated `ipu.cpp` + `FmvFieldKickOverride`;
+  `PS2HOST_NATIVE_VIDEO_NEAREST=1` forces PS2-style nearest chroma for pixel
+  comparison.

@@ -761,6 +761,21 @@
      "help": "Skips flag work no VU1 program reads. Checked identical across AC2's missions; off is exact and slower."
     },
     {
+     "key": "native_video",
+     "label": "Native MPEG-2 video",
+     "kind": "choice",
+     "values": [
+      "on",
+      "off"
+     ],
+     "labels": [
+      "On",
+      "Off"
+     ],
+     "default": "on",
+     "help": "Decodes FMVs natively to a progressive GPU texture instead of emulating the PS2 IPU and interlaced GS field uploads. Off falls back to software IPU emulation."
+    },
+    {
      "key": "refresh_lock",
      "label": "Refresh lock",
      "kind": "choice",
