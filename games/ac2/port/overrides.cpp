@@ -47,9 +47,14 @@ void FmvFieldKickOverride(lifted::Context& c) {
     // When native MPEG-2 video HLE is active, progressive 640x448 YUV420 frames
     // are presented directly to the GPU texture (Display::PresentYuv420), so
     // skip the 107 KB per-macroblock GIF upload and 224-line interlaced field
-    // sprite kick entirely. Falls back to the emulated IPU + UV fix path when
+    // sprite kick entirely, while still signaling GIF DMA channel 2 completion
+    // so AC2's DMAC2 handler (0x0026B470) pops voBuf and paces decoding at
+    // 29.97 fps. Falls back to the emulated IPU + UV fix path when
     // PS2HOST_NATIVE_VIDEO=0 or native_video=off.
-    if (ps2host::SceMpegNativeActive()) return;
+    if (ps2host::SceMpegNativeActive()) {
+        ps2host::DmaChannelEnded(2);
+        return;
+    }
     if (u32(c.r[31]) == kFmvOddFieldReturn) {
         ps2host::Memory& mem = ps2host::GuestMemory();
         const u32 uv = u32(c.r[4]) + kFmvOddSpriteUv;
@@ -67,6 +72,23 @@ void FmvFieldKickOverride(lifted::Context& c) {
 
 void RegisterGameOverrides() {
     ps2host::Override(0x0026B320u, FmvFieldKickOverride, "AC2 FMV: both fields from the same lines (no shake)");
+
+    // Native MPEG-2 video HLE for AC2's Sony PS2 SDK 1.6 libmpeg (mpegstr):
+    // AC2 keeps its own lifted sceMpegDemuxPssRing (0x0028DF48) + callbacks to
+    // feed SDR Core 0 PCM and viBuf -> DMA ch4, while sceMpegGetPicture drains
+    // DMA ch4 directly into the native Mpeg2Decoder and presents progressive
+    // 640x448 YUV420 on the GPU. PS2HOST_NATIVE_VIDEO=0 or native_video=off
+    // delegates every hook back to the lifted original + emulated ipu.cpp.
+    ps2host::RegisterSceMpegFunction("sceMpegInit", 0x0028EA78u);
+    ps2host::RegisterSceMpegFunction("sceMpegCreate", 0x0028EAC8u);
+    ps2host::RegisterSceMpegFunction("sceMpegDelete", 0x0028ED08u);
+    ps2host::RegisterSceMpegFunction("sceMpegGetPicture", 0x0028ED48u);
+    ps2host::RegisterSceMpegFunction("sceMpegGetPictureRAW8", 0x0028ED90u);
+    ps2host::RegisterSceMpegFunction("sceMpegSetDecodeMode", 0x0028EE28u);
+    ps2host::RegisterSceMpegFunction("sceMpegIsEnd", 0x0028EE60u);
+    ps2host::RegisterSceMpegFunction("sceMpegIsRefIErr", 0x0028EE70u);
+    ps2host::RegisterSceMpegFunction("sceMpegReset", 0x0028EE80u);
+    ps2host::RegisterSceMpegFunction("sceMpegAddCallback", 0x0028EF28u);
 
     // The game's sound stack is four IOP modules: Sony's CSL MIDI sequencer
     // and hardware synth, the sdr driver, and From Software's FSIOPSND, which

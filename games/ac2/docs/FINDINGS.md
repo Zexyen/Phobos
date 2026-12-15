@@ -182,10 +182,19 @@ AC2's FMV player (`F_00269500`) follows Sony PS2 SDK `mpegstr`:
   to prevent 1-line vertical shake on progressive displays.
 - Native video path (`ps2host/native_video.h`): clean-room ISO/IEC 13818-2
   decoder + `.PSS` demuxer + GPU YUV420 compute shader (`video_yuv.comp` /
-  `Display::PresentYuv420`), synced against SPU2 Core 0's monotonic 48 kHz
-  sample clock (`SdBlockTransPlayedSamples(0)`). When `sceMpeg` HLE is active
+  `Display::PresentYuv420`). AC2's SDK 1.6 `libmpeg` functions are registered
+  in `port/overrides.cpp` (`sceMpegInit` `0x0028EA78`, `sceMpegCreate`
+  `0x0028EAC8`, `sceMpegDelete` `0x0028ED08`, `sceMpegGetPicture` `0x0028ED48`,
+  `sceMpegGetPictureRAW8` `0x0028ED90`, `sceMpegSetDecodeMode` `0x0028EE28`,
+  `sceMpegIsEnd` `0x0028EE60`, `sceMpegIsRefIErr` `0x0028EE70`, `sceMpegReset`
+  `0x0028EE80`, `sceMpegAddCallback` `0x0028EF28`), while lifted
+  `sceMpegDemuxPssRing` (`0x0028DF48`) and `sceMpegAddStrCallback`
+  (`0x0028E238`) continue feeding `SDRDRV` Core 0 PCM and `viBuf` -> DMA ch4
+  (drained natively via `IpuDrainToChannel`). When `sceMpeg` HLE is active
   (`SceMpegNativeActive()`), `FmvFieldKickOverride` skips the 107 KB GIF field
-  kick and presents full progressive `640x448` frames directly on the GPU.
+  kick while signaling `DmaChannelEnded(2)` so AC2's DMAC2 handler
+  (`0x0026B470`) pops `voBuf` and paces decoding at 29.97 fps, presenting full
+  progressive `640x448` frames directly on the GPU.
 - A/B toggle: `PS2HOST_NATIVE_VIDEO=0` (or `native_video=off` in settings)
   reverts cleanly to emulated `ipu.cpp` + `FmvFieldKickOverride`;
   `PS2HOST_NATIVE_VIDEO_NEAREST=1` forces PS2-style nearest chroma for pixel
