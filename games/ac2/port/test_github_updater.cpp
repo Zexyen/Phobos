@@ -92,36 +92,36 @@ void TestReleaseSelectionAndNotes() {
     ac2::updater::Config cfg;
     cfg.version = "0.1-beta";
     cfg.release_name = "AC2-PC";
-    cfg.github = "Zexyen/ac2recomp";
+    cfg.github = "Zexyen/Phobos";
     cfg.target = "ac2";
 
     const std::string json = R"JSON([
       {"tag_name": "v9.9.9", "draft": true, "assets": []},
       {
         "tag_name": "v0.2-beta",
-        "name": "AC2Recomp v0.2-beta",
+        "name": "Phobos v0.2-beta",
         "draft": false,
         "prerelease": true,
-        "html_url": "https://github.com/Zexyen/ac2recomp/releases/tag/v0.2-beta",
+        "html_url": "https://github.com/Zexyen/Phobos/releases/tag/v0.2-beta",
         "published_at": "2026-12-14T00:00:00Z",
         "body": "### What's New\n- Native GitHub updater\n- Better HDR tone mapping\n",
         "assets": [
           {
             "name": "AC2-PC-0.2-beta-linux-x64.AppImage",
-            "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/AC2-PC-0.2-beta-linux-x64.AppImage",
-            "url": "https://api.github.com/repos/Zexyen/ac2recomp/releases/assets/101",
+            "browser_download_url": "https://github.com/Zexyen/Phobos/releases/download/v0.2-beta/AC2-PC-0.2-beta-linux-x64.AppImage",
+            "url": "https://api.github.com/repos/Zexyen/Phobos/releases/assets/101",
             "size": 19500000,
             "digest": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
           },
           {
             "name": "AC2-PC-0.2-beta-windows-x64.zip",
-            "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/AC2-PC-0.2-beta-windows-x64.zip",
-            "url": "https://api.github.com/repos/Zexyen/ac2recomp/releases/assets/102",
+            "browser_download_url": "https://github.com/Zexyen/Phobos/releases/download/v0.2-beta/AC2-PC-0.2-beta-windows-x64.zip",
+            "url": "https://api.github.com/repos/Zexyen/Phobos/releases/assets/102",
             "size": 18200000
           },
           {
             "name": "SHA256SUMS.txt",
-            "browser_download_url": "https://github.com/Zexyen/ac2recomp/releases/download/v0.2-beta/SHA256SUMS.txt"
+            "browser_download_url": "https://github.com/Zexyen/Phobos/releases/download/v0.2-beta/SHA256SUMS.txt"
           }
         ]
       },

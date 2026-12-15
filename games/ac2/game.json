@@ -8,7 +8,7 @@
   "lto": true,
   "release": {
     "name": "AC2-PC",
-    "github": "Zexyen/ac2recomp"
+    "github": "Zexyen/Phobos"
   },
   "layout": {
     "scratch": "0x01D90000",

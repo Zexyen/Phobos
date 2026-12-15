@@ -1,6 +1,6 @@
 # Release & Distribution Architecture
 
-AC2Recomp (Phobos) ships releases as **prebuilt native binaries** (Model A) using `ps2-port-engine`'s packager ([`engine/tools/package.py`](../engine/tools/package.py)) and built-in updater ([`engine/host/src/updater.cpp`](../engine/host/src/updater.cpp)).
+Phobos ships releases as **prebuilt native binaries** (Model A) using `ps2-port-engine`'s packager ([`engine/tools/package.py`](../engine/tools/package.py)) and built-in updater ([`engine/host/src/updater.cpp`](../engine/host/src/updater.cpp)).
 
 ## How releases work
 
@@ -14,7 +14,7 @@ AC2Recomp (Phobos) ships releases as **prebuilt native binaries** (Model A) usin
 
 ## Release archive layout
 
-Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "AC2-PC"`, `release.github = "Zexyen/ac2recomp"`):
+Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "AC2-PC"`, `release.github = "Zexyen/Phobos"`):
 
 - **Windows**: `AC2-PC-<version>-windows-x64.zip`
   - `AC2-PC-<version>/ac2.exe` (AVX2, statically linked CRT, Phobos icon from `games/ac2/port/icon.ico`)
@@ -30,7 +30,7 @@ Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "
   - Single-file executable AppImage bundling `usr/bin/ac2` (AVX2) + `usr/bin/ac2-sse4` (automatic SSE4.1 fallback via `cpu_check.cpp`), Phobos icon (`assets/icon.png`), desktop entry (`ac2.desktop`), `README.txt`, and `THIRD-PARTY-NOTICES.txt`.
   - Player files (`pc_settings.ini`, `memcard/`, logs) are always stored in `$XDG_DATA_HOME/ac2` (`~/.local/share/ac2`), even under `--appimage-extract-and-run`, and first-launch disc discovery also checks beside the `.AppImage` file.
 
-The archive names match what `updater.cpp` looks for on `https://github.com/Zexyen/ac2recomp/releases`.
+The archive names match what `updater.cpp` looks for on `https://github.com/Zexyen/Phobos/releases`.
 
 ## Cutting a release
 
@@ -41,7 +41,7 @@ Releases must be built either on a maintainer machine or on a **private self-hos
 - **Clean-room PR CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): runs on ephemeral Proxmox LXC runners (`[self-hosted, linux, x64, proxmox]`) with zero game material. Builds `ee_core` and `derive_core`, runs the full engine and Affogato Python test suites, validates `game.json` / `settings.json` / `gen_settings_assets.py`, and builds & runs `ps2host_tests` and `ps2gpu_tests` (on Mesa lavapipe).
 - **Self-hosted release builder** ([`.github/workflows/release-build.yml`](../.github/workflows/release-build.yml)): runs on `[self-hosted, linux, x64, proxmox]` via `workflow_dispatch` or `v*` tag push.
   - Toggleable artifacts: **Linux `.tar.gz`**, **Linux `.AppImage`**, and **Windows `.zip`** (via `win_cross.py`), plus `SHA256SUMS.txt` and optional draft GitHub Release publishing.
-  - **Runner setup**: on the Proxmox runner host (`gh-runner-pool`), `SLUS_200.14` and `vu_programs.txt` live under `/var/lib/gh-runner-pool/repo-files/Zexyen/ac2recomp/opt/ac2/` and are pushed into `/opt/ac2/` only for `Zexyen/ac2recomp` jobs (or override with repository variables `AC2_ELF_PATH` / `AC2_DISC_PATH` / `AC2_VU_MANIFEST_PATH`). Docker is used by default for Ubuntu 22.04 (glibc 2.35) Linux builds; pass `linux_build_mode=native` to build with the runner's host toolchain instead.
+  - **Runner setup**: on the Proxmox runner host (`gh-runner-pool`), `SLUS_200.14` and `vu_programs.txt` live under `/var/lib/gh-runner-pool/repo-files/Zexyen/Phobos/opt/ac2/` and are pushed into `/opt/ac2/` only for `Zexyen/Phobos` jobs (or override with repository variables `AC2_ELF_PATH` / `AC2_DISC_PATH` / `AC2_VU_MANIFEST_PATH`). Docker is used by default for Ubuntu 22.04 (glibc 2.35) Linux builds; pass `linux_build_mode=native` to build with the runner's host toolchain instead.
   - `games/ac2/extracted/` and `games/ac2/src/` are scrubbed in an `always()` cleanup step at the end of every run.
 
 ### 1. Prepare metadata
@@ -114,7 +114,7 @@ Outputs:
 ### 5. Publish to GitHub Releases
 
 1. Tag the commit `v<version>` (matching `game.json`'s `"version"`).
-2. Create a GitHub Release on `Zexyen/ac2recomp` for tag `v<version>` and attach both archives (plus SHA-256 checksums for the release zips).
+2. Create a GitHub Release on `Zexyen/Phobos` for tag `v<version>` and attach both archives (plus SHA-256 checksums for the release zips).
 
 ## Using Affogato with a release build
 

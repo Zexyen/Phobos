@@ -788,7 +788,7 @@
       "Off"
      ],
      "default": "on",
-     "help": "Automatically check GitHub for newer AC2Recomp releases when the launcher opens. You can still check manually in UPDATES."
+     "help": "Automatically check GitHub for newer Phobos releases when the launcher opens. You can still check manually in UPDATES."
     }
    ]
   }
