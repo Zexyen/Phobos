@@ -54,6 +54,7 @@
 #include "ps2host/host.h"
 #include "ps2host/hud.h"
 #include "ps2host/memory.h"
+#include "ps2host/native_video.h"
 #include "ps2host/run.h"
 #include "ps2host/settings.h"
 
@@ -1248,13 +1249,14 @@ void SplashBlitOverride(lifted::Context& c) {
 }
 
 void FmvPlayOverride(lifted::Context& c) {
-    // IPU MPEG FMVs upload raw 640x448 frames directly to display VRAM via
-    // IMAGE transfers; pillarbox cleanly at native 4:3 while playing and
+    // IPU MPEG FMVs (emulated) and native MPEG-2 video both present 4:3
+    // 640x448 frames; pillarbox cleanly at native 4:3 while playing and
     // restore the player's chosen aspect ratio immediately afterward.
     const std::string saved = ps2host::Setting("aspect", "4:3");
     const bool pillarbox = saved != "4:3";
     if (pillarbox) ps2host::RunWindowAspect("4:3");
     F_00269500(c);
+    ps2host::OnFmvPlaybackEnd();
     if (pillarbox && ps2host::Setting("aspect", "4:3") == "4:3") {
         ps2host::RunWindowAspect(saved);
     }

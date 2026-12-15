@@ -25,6 +25,7 @@
 #include "ps2host/host.h"
 #include "ps2host/iop_vm.h"
 #include "ps2host/memory.h"
+#include "ps2host/native_video.h"
 #include "ps2host/run.h"
 #include "ps2host/texture_pack.h"
 
@@ -43,6 +44,12 @@ constexpr u32 kFmvOddSpriteUv = 0x1A4A0u;           // its chain (buffer + 0x40)
 constexpr u32 kFieldLine = 16u << 16;               // one source line in UV's V (1/16 texel)
 
 void FmvFieldKickOverride(lifted::Context& c) {
+    // When native MPEG-2 video HLE is active, progressive 640x448 YUV420 frames
+    // are presented directly to the GPU texture (Display::PresentYuv420), so
+    // skip the 107 KB per-macroblock GIF upload and 224-line interlaced field
+    // sprite kick entirely. Falls back to the emulated IPU + UV fix path when
+    // PS2HOST_NATIVE_VIDEO=0 or native_video=off.
+    if (ps2host::SceMpegNativeActive()) return;
     if (u32(c.r[31]) == kFmvOddFieldReturn) {
         ps2host::Memory& mem = ps2host::GuestMemory();
         const u32 uv = u32(c.r[4]) + kFmvOddSpriteUv;
