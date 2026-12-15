@@ -18,7 +18,12 @@ Early bring-up, not playable yet.
 
 - The intro movie and its audio play, and the game reaches the title screen,
   the main menu and the first mission.
-- 3D missions are very slow for now, since VU1 microcode is still interpreted.
+- VU0 and VU1 microcode execute natively on x86-64: static ELF discovery
+  (`engine/tools/vudiscover.py`) and recorded manifests (`--vu-record`) compile
+  microprograms ahead of time (`vurecomp.py`), and any unrecorded, dynamically
+  loaded, or runtime-modified microcode (including fresh local builds without
+  `vu_programs.txt`) is compiled on the fly by the native x86-64 SSE4.1 JIT
+  (`PS2HOST_VU_JIT=0` or `--vu-interpret` falls back to the interpreter).
 - Sound is native: host code in place of the game's four IOP sound modules
   (FSIOPSND, MODMIDI, MODHSYN, SDRDRV), in `games/ac2/port/sound`.
   `AC2_SOUND_VM=1` runs the originals in the IOP interpreter instead.

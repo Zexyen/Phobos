@@ -132,3 +132,32 @@ per iteration (`games/ac2/port/high_fps.cpp`).
   collision (`F_0014F260`) always reads canonical RAM, every 3D pass uses the
   same interpolation factor `t`, and canonical RAM is restored right after
   `F_0012B600` before the event VM runs.
+
+## VU0 and VU1 Microcode
+
+AC2 runs VU1 microprograms via VIF1 (`MSCAL`/`MSCNT`) and VU0 micro mode via
+`vcallmsr` in `F_002885D0`. Keeping the repository clean-room means no
+game-derived `vu_programs.txt` is committed; instead, native VU0/VU1 execution
+is layered in the engine:
+
+- **Static ELF discovery (`engine/tools/vudiscover.py`)**: `port.py` scans the
+  player's extracted `SLUS_200.14` for `.vutext` and VIF `MPG` uploads
+  (stitching multi-chunk >256-pair uploads) into gitignored
+  `games/ac2/build/vu_discovered.txt`, merging it with any recorded
+  `games/ac2/build/vu_programs.txt` before running `vurecomp.py`.
+- **AOT fallback elimination (`vurecomp.py`, `vu.cpp`)**: `vurecomp.py` emits
+  `safe_blocks` / `fast_safe_blocks` for `entry_clean` (`knows[]`) blocks, and
+  `Vu::RunCompiled` indexes all block starts (`CompiledByBlock`), so indirect
+  `JR`/`JALR` jumps and mid-program entries (`MSCNT`/`vcallmsr`) stay in
+  compiled code instead of falling back to `Vu::Interpret`.
+- **Runtime native x86-64 JIT (`engine/host/src/vu_jit.cpp`)**: Any VU0 or VU1
+  program not covered by AOT (fresh local builds without `vu_programs.txt`,
+  disc-loaded or modified microcode, or unrecorded `vcallmsr`/`MSCAL` targets)
+  compiles on first run to W^X native x86-64 SSE4.1 machine code (exact to the
+  cycle, with `--vu-fast` dead-flag skipping). Pass `--vu-interpret` or
+  `PS2HOST_VU_JIT=0` for interpreter A/B checks.
+- **GPU-native VU1/VU0 overrides (`ps2host::RegisterVuNative`)**: Now supports
+  both VU1 (`unit = 1`) and VU0 (`unit = 0`). Adding AC2 GPU-native vertex
+  shaders requires capturing an AC2 `--vu-snapshot` locally from a disc image,
+  deriving per-vertex GLSL via `engine/tools/vutrans/translate.py`, registering
+  via `RegisterVuNative`, and verifying bit-for-bit with `PS2HOST_VU_NATIVE=check`.

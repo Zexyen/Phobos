@@ -77,8 +77,10 @@ Known issues
 
 * Early bring-up: the intro movie, title screen, menus and mission 1 run, but
   later missions and garage edge cases are still being tested.
-* 3D performance depends on compiled VU1 microprograms; unrecorded VU1 programs
-  fall back to the interpreter and can run slowly.
+* VU0 and VU1 microprograms execute natively via ahead-of-time compilation
+  (discovered from your ELF and/or recorded manifests) and the runtime x86-64
+  JIT for any unrecorded or dynamically loaded microcode; set PS2HOST_VU_JIT=0
+  or pass --vu-interpret to compare against the interpreter.
 * Sound runs through a native host reimplementation of AC2's IOP sound stack;
   set AC2_SOUND_VM=1 to compare against the original IOP modules in the VM.
 
