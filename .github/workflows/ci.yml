@@ -123,6 +123,23 @@ jobs:
             -o build/host-tests/test_github_updater
           ./build/host-tests/test_github_updater
 
+      - name: Build and run AC2 native audio mixer parity tests
+        run: |
+          clang++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Werror -pthread \
+            -Iengine/host/include -Iengine/runtime/include -Iengine/host/src -Igames/ac2/port/sound \
+            games/ac2/port/sound/fs.cpp games/ac2/port/sound/ads.cpp games/ac2/port/sound/sdr.cpp \
+            games/ac2/port/sound/syn.cpp games/ac2/port/sound/seq.cpp games/ac2/port/sound/mixer.cpp \
+            games/ac2/port/sound/test_sound_mixer.cpp \
+            build/host-tests/libps2host.a build/host-tests/libps2rt.a \
+            build/host-tests/_deps/libchdr-build/libchdr-static.a \
+            build/host-tests/_deps/libchdr-build/deps/lzma-25.01/libchdr-lzma.a \
+            build/host-tests/_deps/libchdr-build/deps/miniz-3.1.1/libminiz.a \
+            build/host-tests/_deps/libchdr-build/deps/zstd-1.5.7/libzstd.a \
+            build/host-tests/ps2gpu/libps2gpu.a build/host-tests/_deps/sdl3-build/libSDL3.a \
+            build/host-tests/_deps/volk-build/libvolk.a -lm -ldl \
+            -o build/host-tests/test_sound_mixer
+          ./build/host-tests/test_sound_mixer
+
       - name: Run ps2gpu_tests (Mesa lavapipe)
         run: |
           if [ -f /usr/share/vulkan/icd.d/lvp_icd.x86_64.json ]; then

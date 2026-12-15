@@ -5,9 +5,12 @@
  * (MODMIDI) and hardware synth (MODHSYN), the sdr driver (SDRDRV), and From
  * Software's FSIOPSND, which drives the first two and streams the ADS music
  * from the disc. This is all four as host code, the same from the EE's side:
- * the same RPC servers answering the same procedures with the same replies, and
- * the same libsd calls reaching the SPU2 (ps2host/iop_sound.h, the libsd the
- * VM's modules use) at the same IOP times.
+ * the same RPC servers answering the same procedures with the same replies,
+ * backed by a native host audio mixer (mixer.h/mixer.cpp) that plays cached
+ * decoded VAG voices, ADS/SDR PCM streams and reverb directly at 48 kHz.
+ * Setting AC2_SOUND_SPU2=1 routes the same driver through libsd/Spu2 as an A/B
+ * reference (supporting PS2HOST_SD_LOG); AC2_SOUND_VM=1 runs the original IRX
+ * modules in the IOP interpreter.
  *
  *   EE --SIF RPC 0x1010------> fs::Rpc       FSIOPSND's protocol (fs.cpp)
  *   EE --SIF RPC 0x80000701--> sdr::Rpc      Sony's sdr, movie PCM (sdr.cpp)

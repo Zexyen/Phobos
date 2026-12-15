@@ -25,8 +25,10 @@ Early bring-up, not playable yet.
   `vu_programs.txt`) is compiled on the fly by the native x86-64 SSE4.1 JIT
   (`PS2HOST_VU_JIT=0` or `--vu-interpret` falls back to the interpreter).
 - Sound is native: host code in place of the game's four IOP sound modules
-  (FSIOPSND, MODMIDI, MODHSYN, SDRDRV), in `games/ac2/port/sound`.
-  `AC2_SOUND_VM=1` runs the originals in the IOP interpreter instead.
+  (FSIOPSND, MODMIDI, MODHSYN, SDRDRV) backed by a native host 48 kHz audio
+  mixer (`games/ac2/port/sound/mixer.cpp`) instead of the emulated SPU2.
+  `AC2_SOUND_SPU2=1` routes the native driver through the emulated SPU2 as an
+  A/B reference, and `AC2_SOUND_VM=1` runs the originals in the IOP interpreter.
 
 What the binary has revealed so far is in
 [games/ac2/docs/FINDINGS.md](games/ac2/docs/FINDINGS.md).

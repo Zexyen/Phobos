@@ -11,6 +11,7 @@
 
 #include <cstdio>
 
+#include "mixer.h"
 #include "sound.h"
 
 #include "ps2host/iop_sound.h"
@@ -22,12 +23,11 @@ u32 result = 0;  // sdr's reply word: a procedure without a result leaves the la
 }
 
 std::vector<u8> Rpc(u32 procedure, const std::vector<u8>& data) {
-    using namespace ps2host::iop;
-    SoundCatchUp();
+    ps2host::iop::SoundCatchUp();
     switch (procedure & 0xFFF0) {
-    case 0x8010: SdSetParam(u16(Arg(data, 1)), u16(Arg(data, 2))); break;
-    case 0x80E0: result = SdBlockTrans(u16(Arg(data, 1)), u16(Arg(data, 2)), Arg(data, 3), Arg(data, 4)); break;
-    case 0x8100: result = SdBlockTransStatus(u16(Arg(data, 1))); break;  // (half << 24) | address
+    case 0x8010: mixer::SetRawParam(u16(Arg(data, 1)), u16(Arg(data, 2))); break;
+    case 0x80E0: result = mixer::StartStream(u16(Arg(data, 1)), u16(Arg(data, 2)), Arg(data, 3), Arg(data, 4)); break;
+    case 0x8100: result = mixer::StreamStatus(u16(Arg(data, 1))); break;  // (half << 24) | address
     default: std::fprintf(stderr, "[sound] sdr: procedure 0x%X not handled\n", unsigned(procedure)); break;
     }
     return Reply(result);

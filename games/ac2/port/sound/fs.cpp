@@ -18,6 +18,7 @@
 #include <cstdlib>
 #include <cstring>
 
+#include "mixer.h"
 #include "sound.h"
 
 #include "ps2host/host.h"
@@ -47,8 +48,7 @@ void SetBgm(u32 player, u8 state) { bgm_state[player] = u8((bgm_state[player] & 
 
 void MasterVolume(u32 core) {
     const u16 volume = core ? core1_volume : 0x3FFF;
-    SdSetParam(0x0980 | core, volume);  // MVOLL, MVOLR
-    SdSetParam(0x0A80 | core, volume);
+    mixer::SetCoreMainVolume(core, volume, volume);
 }
 
 void StartTicking() {
@@ -57,11 +57,13 @@ void StartTicking() {
 }
 
 s32 FsInit() {  // 0x10, fsSnd_Init (§9.1)
-    SdInit();
-    SdSetAddr(0x1D01, 0x1FFFFF);  // core 1's effect area ends at the top of SPU RAM
-    SdSetParam(0x0801, 0xFCF);    // core 1's MMIX: all but its sound-data input to the reverb
-    for (u32 core = 0; core < 2; ++core)
-        for (u32 entry : {0x0B80u, 0x0C80u, 0x0F80u, 0x1080u}) SdSetParam(entry | core, 0);  // EVOL, BVOL
+    mixer::Init();
+    mixer::SetEffectEndAddr(1, 0x1FFFFF);  // core 1's effect area ends at the top of SPU RAM
+    mixer::SetCoreMix(1, 0xFCF);           // core 1's MMIX: all but its sound-data input to the reverb
+    for (u32 core = 0; core < 2; ++core) {
+        mixer::SetCoreEffectVolume(core, 0, 0);
+        mixer::SetCoreStreamVolume(core, 0, 0);
+    }
     // (sceSdClearEffectWorkArea(1, 0, 7) is next; the engine's is a no-op.)
     core1_volume = 0x3FFF;
     for (u32 p = 0; p < kPlayers; ++p) {
@@ -97,11 +99,9 @@ void SoundOn() {  // 0x40 (§9.2)
 
 void SoundOff() {  // 0x50: silence, the ADS transfers stopped (core 0's movie one too); ticking goes on
     for (u32 core = 2; core-- > 0;) {
-        SdSetParam(0x0980 | core, 0xFFFF);
-        SdSetParam(0x0A80 | core, 0xFFFF);
-        SdBlockTrans(core, 2, 0, 0);
-        SdSetParam(0x0F80 | core, 0);
-        SdSetParam(0x1080 | core, 0);
+        mixer::SetCoreMainVolume(core, 0xFFFF, 0xFFFF);
+        mixer::StopStream(core);
+        mixer::SetCoreStreamVolume(core, 0, 0);
     }
     for (u32 p = kPlayers; p-- > 0;)
         if ((bgm_state[p] & 0xF) == 2) seq::PlaySwitch(p, false);
@@ -109,9 +109,8 @@ void SoundOff() {  // 0x50: silence, the ADS transfers stopped (core 0's movie o
 
 s32 EffectChange(const std::vector<u8>& data) {  // 0x40070: the effect struct is the whole request (§4.7, §9.5)
     for (u32 core = 2; core-- > 0;) {
-        SdSetParam(0x0980 | core, 0);
-        SdSetParam(0x0A80 | core, 0);
-        SdBlockTrans(core, 2, 0, 0);
+        mixer::SetCoreMainVolume(core, 0, 0);
+        mixer::StopStream(core);
     }
     u8 attr[0x18] = {};
     std::memcpy(attr, data.data(), std::min(data.size(), sizeof attr));
@@ -190,7 +189,7 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     case 0x40: SoundOn(); return 0;
     case 0x50: SoundOff(); return 0;
     case 0x80: return 1;  // VoiceTransStatus: a host VoiceTrans is done when it returns
-    case 0x90: return s32(SdVoiceTrans(u16(w(1)), u16(w(2)), w(3), w(4), w(5)));  // the EE wants `size` back
+    case 0x90: return s32(mixer::UploadSampleData(u16(w(1)), u16(w(2)), w(3), w(4), w(5)));  // the EE wants `size` back
     case 0xA0: return s32(packet);
     case 0xB0: {  // the upload packet to its place
         const u32 n = std::min(w(2), kPacketSize);
@@ -203,11 +202,11 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
         out_stereo = u16(w(1));
         syn::SetOutputMode(out_stereo == 1 ? 1 : 0);
         return 0;
-    case 0xD0: SdSetParam(u16(w(1)), u16(w(2))); return 0;
-    case 0xE0: return s32(SdBlockTrans(u16(w(1)), u16(w(2)), w(3), w(4)));
-    case 0xF0: return s32(SdBlockTransStatus(u16(w(1))));
-    case 0x100: SdSetCoreAttr(u16(w(1)), u16(w(2))); return 0;
-    case 0x1000: return SdVoiceTrans(u16(w(1)), 0, w(2), w(3), w(4)) == w(4) ? 0 : -1;  // sceHSyn_VoiceTrans
+    case 0xD0: mixer::SetRawParam(u16(w(1)), u16(w(2))); return 0;
+    case 0xE0: return s32(mixer::StartStream(u16(w(1)), u16(w(2)), w(3), w(4)));
+    case 0xF0: return s32(mixer::StreamStatus(u16(w(1))));
+    case 0x100: mixer::SetRawCoreAttr(u16(w(1)), u16(w(2))); return 0;
+    case 0x1000: return mixer::UploadSampleData(u16(w(1)), 0, w(2), w(3), w(4)) == w(4) ? 0 : -1;  // sceHSyn_VoiceTrans
     case 0x1010: return syn::Load(w(1), w(2), w(3), w(4));
     case 0x1030: return syn::AllNoteOff(w(1));
     case 0x1040: syn::SetPortPriority(w(1), u8(w(2))); return 0;
@@ -225,7 +224,7 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     case 0x3050: return ads::Stop(w(1));
     case 0x3060: return ads::Pause(w(1));
     case 0x3070: return ads::Volume(w(1), u16(w(2)), u16(w(3)));
-    case 0x3080: SdSetParam(0x0800 | (procedure & 1), w(1) == 1 ? 0xFFF : 0xFCF); return 0;  // the stream to reverb, or not
+    case 0x3080: mixer::SetCoreMix(procedure & 1, w(1) == 1 ? 0xFFF : 0xFCF); return 0;  // the stream to reverb, or not
     case 0x3090: {
         const u32 state = ads::State(w(1)) & 0xF;
         return (state >= 1 && state <= 3) || state == 5 || state == 6;
@@ -336,6 +335,7 @@ u32 ChannelMessage(u32 player, u32 message) {
 }  // namespace fs
 
 void RegisterNativeSound() {
+    mixer::InitBackendFromEnv();
     // AC2_SOUND_SELFCHECK=1: check the ADS stream against a disc of its own, then exit (0 when it passes).
     if (std::getenv("AC2_SOUND_SELFCHECK")) {
         const bool ok = ads::SelfCheck();
