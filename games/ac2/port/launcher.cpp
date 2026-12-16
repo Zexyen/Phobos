@@ -286,9 +286,12 @@ public:
         if (const char* env_ai = std::getenv("APPIMAGE"); env_ai && *env_ai) {
             update_cfg_.appimage_path = env_ai;
         }
+        managed_by_recomplauncher_ = updater::IsManagedByRecompLauncher();
         update_pkg_kind_ = updater::DetectPackageKind(update_cfg_);
         update_can_install_ = updater::CanInstallInPlace(update_cfg_, &update_install_block_reason_);
-        updater::TidyUpdateLeftovers(update_cfg_);
+        if (!managed_by_recomplauncher_) {
+            updater::TidyUpdateLeftovers(update_cfg_);
+        }
 
         const std::string initial = FindCandidateDisc(*ctx_);
         if (!initial.empty()) {
@@ -298,7 +301,7 @@ public:
         }
         RefreshTextureCount(true);
 
-        if (!std::getenv("PS2HOST_LAUNCHER_DUMP") && !update_cfg_.github.empty() &&
+        if (!managed_by_recomplauncher_ && !std::getenv("PS2HOST_LAUNCHER_DUMP") && !update_cfg_.github.empty() &&
             ps2host::SettingOn("update_check", true)) {
             StartUpdateCheck();
         }
@@ -508,6 +511,10 @@ private:
     }
 
     void StartUpdateCheck() {
+        if (managed_by_recomplauncher_) {
+            Flash("RecompLauncher keeps this up to date.");
+            return;
+        }
         if (update_checking_ || update_installing_) return;
         if (update_check_thread_.joinable()) update_check_thread_.join();
         update_checking_ = true;
@@ -525,6 +532,10 @@ private:
     }
 
     void StartUpdateInstall() {
+        if (managed_by_recomplauncher_) {
+            Flash("RecompLauncher keeps this up to date.");
+            return;
+        }
         if (update_installing_ || update_checking_) return;
         if (!update_checked_ || !update_result_.update_available) {
             Flash("No newer release to install.", true);
@@ -859,17 +870,27 @@ private:
     }
 
     bool CanStartUpdateNow() const {
-        return !update_installing_ && !update_checking_ && update_checked_ && update_result_.update_available &&
-               update_result_.release.HasAsset() && update_can_install_;
+        return !managed_by_recomplauncher_ && !update_installing_ && !update_checking_ && update_checked_ &&
+               update_result_.update_available && update_result_.release.HasAsset() && update_can_install_;
     }
 
     int UpdateButtonCount() const {
-        if (update_installing_) return 1;      // 0: CANCEL
-        if (CanStartUpdateNow()) return 3;     // 0: CHECK AGAIN, 1: OPEN RELEASE, 2: UPDATE NOW
-        return 2;                              // 0: CHECK NOW, 1: OPEN RELEASES
+        if (managed_by_recomplauncher_) return 1;  // 0: OPEN RELEASES
+        if (update_installing_) return 1;          // 0: CANCEL
+        if (CanStartUpdateNow()) return 3;         // 0: CHECK AGAIN, 1: OPEN RELEASE, 2: UPDATE NOW
+        return 2;                                  // 0: CHECK NOW, 1: OPEN RELEASES
     }
 
     void ActivateUpdateItem(int idx) {
+        if (managed_by_recomplauncher_) {
+            const std::string url = ReleasesUrl();
+            if (!url.empty() && updater::OpenUrlWithOs(url)) {
+                Flash("Opened GitHub releases in your browser.");
+            } else {
+                Flash("Could not open browser for " + url, true);
+            }
+            return;
+        }
         if (update_installing_) {
             update_cancel_.store(true);
             Flash("Cancelling download...");
@@ -942,7 +963,7 @@ private:
     }
 
     static ui::RectF UpdateButtonRect(int i, int count) {
-        if (count == 1) return {1058.0f, 542.0f, 160.0f, 42.0f};  // CANCEL
+        if (count == 1) return {1014.0f, 542.0f, 204.0f, 42.0f};  // CANCEL or OPEN RELEASES
         if (count == 3) {
             if (i == 0) return {640.0f, 542.0f, 178.0f, 42.0f};   // CHECK AGAIN
             if (i == 1) return {830.0f, 542.0f, 194.0f, 42.0f};   // OPEN RELEASE
@@ -998,6 +1019,7 @@ private:
             return "The disc checks out. Press SORTIE to launch, or return to the main menu.";
         }
         if (screen_ == Screen::kUpdate) {
+            if (managed_by_recomplauncher_) return "RecompLauncher keeps this up to date.";
             if (update_installing_) {
                 std::lock_guard<std::mutex> lock(async_lock_);
                 return update_progress_.detail.empty() ? "Installing update..." : update_progress_.detail;
@@ -1595,7 +1617,10 @@ private:
                                                                        : ctx_->game_version;
         DotState latest_dot = kDotWait;
         std::string latest_val = "NOT CHECKED";
-        if (update_checking_) {
+        if (managed_by_recomplauncher_) {
+            latest_dot = kDotDone;
+            latest_val = "MANAGED BY RECOMPLAUNCHER";
+        } else if (update_checking_) {
             latest_dot = kDotRun;
             latest_val = "CHECKING...";
         } else if (update_checked_) {
@@ -1672,7 +1697,12 @@ private:
             cv.StrokeRect(476, 328, 742, 192, {63, 180, 255, 64}, 1);
 
             float ny = 340.0f;
-            if (update_checking_) {
+            if (managed_by_recomplauncher_) {
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                    "RecompLauncher keeps this up to date. Built-in update checks and in-place "
+                                    "self-updates are disabled while running under RecompLauncher.",
+                                    492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+            } else if (update_checking_) {
                 ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, "Contacting api.github.com...", 492.0f, ny,
                                       26.0f, ui::kAmber);
             } else if (update_checked_ && !update_result_.ok) {
@@ -1719,7 +1749,9 @@ private:
             ui::DrawTextCentered(cv, ui::kOrbitron700, 13, 1.6f, label, b.x, b.y, b.w, b.h,
                                  (primary || sel) ? ui::kWhite : ui::kText);
         };
-        if (count == 1) {
+        if (managed_by_recomplauncher_) {
+            draw_ubtn(0, "OPEN RELEASES", false);
+        } else if (count == 1) {
             draw_ubtn(0, "CANCEL", false);
         } else if (count == 3) {
             draw_ubtn(0, "CHECK AGAIN", false);
@@ -1754,6 +1786,7 @@ private:
     u64 flash_until_ = 0;
 
     updater::Config update_cfg_;
+    bool managed_by_recomplauncher_ = false;
     updater::PackageKind update_pkg_kind_ = updater::PackageKind::kUnsupported;
     bool update_can_install_ = false;
     std::string update_install_block_reason_;

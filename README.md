@@ -2,6 +2,10 @@
 
 # Phobos
 
+<p>
+  <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+</p>
+
 A native PC port of *Armored Core 2* (PS2, NTSC-U, SLUS-200.14), built by
 static recompilation. The game's MIPS code is lifted to C++, checked against
 the original machine code, and compiled into a native executable that runs on

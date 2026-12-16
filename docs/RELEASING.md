@@ -19,16 +19,18 @@ Configured by [`games/ac2/game.json`](../games/ac2/game.json) (`release.name = "
 - **Windows**: `AC2-PC-<version>-windows-x64.zip`
   - `AC2-PC-<version>/ac2.exe` (AVX2, statically linked CRT, Phobos icon from `games/ac2/port/icon.ico`)
   - `AC2-PC-<version>/ac2-sse4.exe` (SSE4.1 fallback launched automatically on CPUs without AVX2)
+  - `AC2-PC-<version>/recomplauncher.json` (RecompLauncher manifest from repo root)
   - `AC2-PC-<version>/README.txt` (from [`games/ac2/port/release/README.txt`](../games/ac2/port/release/README.txt))
   - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
 - **Linux (tarball)**: `AC2-PC-<version>-linux-x64.tar.gz`
   - `AC2-PC-<version>/ac2` (AVX2, statically linked `libstdc++`/`libgcc_s`)
   - `AC2-PC-<version>/ac2-sse4` (SSE4.1 fallback)
+  - `AC2-PC-<version>/recomplauncher.json` (RecompLauncher manifest from repo root)
   - `AC2-PC-<version>/README.txt`
   - `AC2-PC-<version>/THIRD-PARTY-NOTICES.txt`
 - **Linux (AppImage)**: `AC2-PC-<version>-linux-x64.AppImage`
-  - Single-file executable AppImage bundling `usr/bin/ac2` (AVX2) + `usr/bin/ac2-sse4` (automatic SSE4.1 fallback via `cpu_check.cpp`), Phobos icon (`assets/icon.png`), desktop entry (`ac2.desktop`), `README.txt`, and `THIRD-PARTY-NOTICES.txt`.
-  - Player files (`pc_settings.ini`, `memcard/`, logs) are always stored in `$XDG_DATA_HOME/ac2` (`~/.local/share/ac2`), even under `--appimage-extract-and-run`, and first-launch disc discovery also checks beside the `.AppImage` file.
+  - Single-file executable AppImage bundling `usr/bin/ac2` (AVX2) + `usr/bin/ac2-sse4` (automatic SSE4.1 fallback via `cpu_check.cpp`), Phobos icon (`assets/icon.png`), desktop entry (`ac2.desktop`), `/recomplauncher.json` at the AppDir root, `README.txt`, and `THIRD-PARTY-NOTICES.txt`.
+  - Player files (`pc_settings.ini`, `memcard/`, logs) are stored in `RECOMPLAUNCHER_DATA` (or `--data <dir>`) when set, and otherwise in `$XDG_DATA_HOME/ac2` (`~/.local/share/ac2`), even under `--appimage-extract-and-run`, and first-launch disc discovery also checks beside the `.AppImage` file.
 
 The archive names match what `updater.cpp` looks for on `https://github.com/Zexyen/Phobos/releases`.
 

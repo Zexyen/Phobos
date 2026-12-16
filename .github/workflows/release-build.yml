@@ -287,6 +287,7 @@ jobs:
           test -x "${TMPDIR}/squashfs-root/usr/bin/ac2-sse4"
           test -f "${TMPDIR}/squashfs-root/ac2.desktop"
           test -f "${TMPDIR}/squashfs-root/ac2.png"
+          test -f "${TMPDIR}/squashfs-root/recomplauncher.json"
           test -f "${TMPDIR}/squashfs-root/usr/share/doc/ac2/README.txt"
           test -f "${TMPDIR}/squashfs-root/usr/share/doc/ac2/THIRD-PARTY-NOTICES.txt"
           echo "AppImage structure verified: ${APPIMAGE}"

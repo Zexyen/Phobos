@@ -732,6 +732,36 @@ class GitHubUpdater(unittest.TestCase):
                 self.assertEqual(handle.read(), new_bytes)
             self.assertTrue(os.access(ai_path, os.X_OK))
 
+    def test_recomplauncher_disables_self_updates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = os.path.join(tmp, "repo")
+            game = os.path.join(root, "games", "ac2")
+            os.makedirs(game)
+            with open(os.path.join(game, "game.json"), "w", encoding="utf-8") as handle:
+                json.dump({
+                    "title": "Armored Core 2",
+                    "version": "0.1",
+                    "iso": "missing.iso",
+                    "executable": "SLUS_200.14",
+                    "release": {"name": "AC2-PC", "github": "Zexyen/Phobos"},
+                }, handle)
+            exe_path = os.path.join(root, "ac2")
+            with open(exe_path, "wb") as handle:
+                handle.write(b"fake-bin")
+            with mock.patch.dict(os.environ, {"RECOMPLAUNCHER": "1"}):
+                rel = affogato.Launcher(repo=root, game_dir=game, exe=exe_path, release=True)
+                self.assertFalse(rel.update_check_enabled())
+                info = rel.update_object()
+                self.assertFalse(info["can_install"])
+                self.assertIn("RecompLauncher", info["install_block_reason"])
+                with mock.patch.object(affogato, "_github_get") as mock_get:
+                    rel.maybe_auto_check_update()
+                    mock_get.assert_not_called()
+                with self.assertRaises(affogato.ApiError):
+                    rel.check_update()
+                with self.assertRaises(affogato.ApiError):
+                    rel.install_update()
+
 
 if __name__ == "__main__":
     unittest.main()
