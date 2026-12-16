@@ -94,13 +94,21 @@ jobs:
           rm -f /tmp/glslang.tar.gz
           /opt/glslang/bin/glslang --version
 
+      - name: Compute FetchContent cache prefix
+        id: deps-cache
+        # FetchContent's *-subbuild/CMakeCache.txt records absolute paths under GITHUB_WORKSPACE,
+        # so caches cannot be shared across different runner workdirs or repository renames.
+        run: |
+          ws_hash="$(printf '%s' "${GITHUB_WORKSPACE}" | sha256sum | cut -c1-12)"
+          echo "prefix=host-deps-v2-${RUNNER_OS}-${ws_hash}" >> "$GITHUB_OUTPUT"
+
       - name: Cache CMake FetchContent dependencies
         uses: actions/cache@v4
         with:
           path: build/host-tests/_deps
-          key: host-deps-${{ runner.os }}-${{ hashFiles('engine/gpu/CMakeLists.txt', 'engine/cmake/libchdr.cmake') }}
+          key: ${{ steps.deps-cache.outputs.prefix }}-${{ hashFiles('engine/gpu/CMakeLists.txt', 'engine/cmake/libchdr.cmake') }}
           restore-keys: |
-            host-deps-${{ runner.os }}-
+            ${{ steps.deps-cache.outputs.prefix }}-
 
       - name: Configure ps2host and ps2gpu tests
         run: |
