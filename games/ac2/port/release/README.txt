@@ -75,8 +75,8 @@ Files beside the executable
 Known issues
 ------------
 
-* Early bring-up: the intro movie, title screen, menus and mission 1 run, but
-  later missions and garage edge cases are still being tested.
+* Early preview: expect bugs and rough edges, especially in later missions and
+  garage edge cases.
 * VU0 and VU1 microprograms execute natively via ahead-of-time compilation
   (discovered from your ELF and/or recorded manifests) and the runtime x86-64
   JIT for any unrecorded or dynamically loaded microcode; set PS2HOST_VU_JIT=0
