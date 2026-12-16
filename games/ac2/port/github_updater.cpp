@@ -1006,7 +1006,16 @@ CheckResult SelectReleaseFromJson(const std::string& json_body, const Config& cf
 
 // ------------------------------------------------------------------ Installation & OS helpers
 
+bool IsManagedByRecompLauncher() {
+    const char* rl = std::getenv("RECOMPLAUNCHER");
+    return rl && *rl && std::strcmp(rl, "0") != 0;
+}
+
 bool CanInstallInPlace(const Config& cfg, std::string* reason) {
+    if (IsManagedByRecompLauncher()) {
+        if (reason) *reason = "RecompLauncher keeps this up to date.";
+        return false;
+    }
     const PackageKind kind = DetectPackageKind(cfg);
     if (kind == PackageKind::kUnsupported) {
         if (reason) *reason = "Automatic install isn't supported on this platform.";
@@ -1051,6 +1060,7 @@ bool CanInstallInPlace(const Config& cfg, std::string* reason) {
 }
 
 void TidyUpdateLeftovers(const Config& cfg) {
+    if (IsManagedByRecompLauncher()) return;
     if (cfg.exe_dir.empty()) return;
     std::error_code ec;
     const fs::path folder = fs::u8path(cfg.exe_dir);
@@ -1068,6 +1078,10 @@ void TidyUpdateLeftovers(const Config& cfg) {
 CheckResult CheckForUpdates(const Config& cfg) {
     CheckResult res;
     res.current_version = EffectiveCurrentVersion(cfg);
+    if (IsManagedByRecompLauncher()) {
+        res.error = "RecompLauncher keeps this up to date.";
+        return res;
+    }
     if (cfg.github.empty() || cfg.release_name.empty()) {
         res.error = "GitHub repository is not configured.";
         return res;

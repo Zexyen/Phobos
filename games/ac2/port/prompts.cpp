@@ -26,6 +26,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -619,6 +620,21 @@ void UpdateButtonPrompts(const ps2host::bindings::Table& menu_keys) {
             g_has_active_controller_style = true;
         } else if (last_device != ps2host::InputDevice::kController) {
             has_controller = false;
+            if (last_device == ps2host::InputDevice::kNone) {
+                if (const char* rl_pad = std::getenv("RECOMPLAUNCHER_PAD"); rl_pad && *rl_pad) {
+                    const std::string lower = ToLowerAscii(rl_pad);
+                    if (lower == "playstation") {
+                        connected_style = PromptStyle::kPlayStation;
+                        has_controller = true;
+                    } else if (lower == "xbox") {
+                        connected_style = PromptStyle::kXbox;
+                        has_controller = true;
+                    } else if (lower == "switch") {
+                        connected_style = PromptStyle::kSwitch;
+                        has_controller = true;
+                    }
+                }
+            }
         }
     }
 

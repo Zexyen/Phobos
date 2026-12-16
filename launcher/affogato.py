@@ -801,7 +801,14 @@ class Launcher:
 
     # -- GitHub updates
 
+    @staticmethod
+    def _managed_by_recomplauncher() -> bool:
+        val = os.environ.get("RECOMPLAUNCHER", "").strip()
+        return bool(val) and val != "0"
+
     def _can_install_update(self) -> tuple:
+        if self._managed_by_recomplauncher():
+            return False, "RecompLauncher keeps this up to date."
         if not self.release:
             return False, "Source checkout: pull/rebuild from git, or use OPEN RELEASE."
         if PLATFORM not in ("windows", "linux"):
@@ -815,10 +822,14 @@ class Launcher:
         return True, None
 
     def update_check_enabled(self) -> bool:
+        if self._managed_by_recomplauncher():
+            return False
         val = read_settings(self.settings_path).get("update_check", "on").lower()
         return val in ("on", "1", "true", "yes")
 
     def maybe_auto_check_update(self) -> None:
+        if self._managed_by_recomplauncher():
+            return
         if self.release_github and self.update_check_enabled():
             try:
                 self.check_update()
@@ -852,6 +863,8 @@ class Launcher:
             }
 
     def check_update(self, body: dict = None) -> dict:
+        if self._managed_by_recomplauncher():
+            raise ApiError(409, "RecompLauncher keeps this up to date.")
         if not self.release_github:
             raise ApiError(400, "GitHub repository is not configured in game.json.")
         with self.lock:

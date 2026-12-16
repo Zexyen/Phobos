@@ -174,6 +174,46 @@ void TestTidyLeftovers() {
     fs::remove_all(tmp, ec);
 }
 
+void TestRecompLauncherDisablesUpdates() {
+    ac2::updater::Config cfg;
+    cfg.version = "0.1";
+    cfg.release_name = "AC2-PC";
+    cfg.github = "Zexyen/Phobos";
+    cfg.target = "ac2";
+    cfg.exe_dir = "/tmp";
+
+#ifdef _WIN32
+    _putenv_s("RECOMPLAUNCHER", "1");
+#else
+    setenv("RECOMPLAUNCHER", "1", 1);
+#endif
+    EXPECT(ac2::updater::IsManagedByRecompLauncher());
+    std::string reason;
+    EXPECT(!ac2::updater::CanInstallInPlace(cfg, &reason));
+    EXPECT(reason.find("RecompLauncher") != std::string::npos);
+
+    const auto check = ac2::updater::CheckForUpdates(cfg);
+    EXPECT(!check.ok);
+    EXPECT(!check.update_available);
+    EXPECT(check.error.find("RecompLauncher") != std::string::npos);
+
+    ac2::updater::ReleaseInfo rel;
+    rel.version = "0.2";
+    rel.asset_name = "AC2-PC-0.2-linux-x64.tar.gz";
+    rel.download_url = "https://github.com/Zexyen/Phobos/releases/download/v0.2/AC2-PC-0.2-linux-x64.tar.gz";
+    std::atomic<bool> cancel{false};
+    const auto inst = ac2::updater::DownloadAndInstall(cfg, rel, cancel, nullptr);
+    EXPECT(!inst.ok);
+    EXPECT(inst.error.find("RecompLauncher") != std::string::npos);
+
+#ifdef _WIN32
+    _putenv_s("RECOMPLAUNCHER", "");
+#else
+    unsetenv("RECOMPLAUNCHER");
+#endif
+    EXPECT(!ac2::updater::IsManagedByRecompLauncher());
+}
+
 }  // namespace
 
 int main() {
@@ -182,6 +222,7 @@ int main() {
     TestSha256SumsAndArchiveSafety();
     TestReleaseSelectionAndNotes();
     TestTidyLeftovers();
+    TestRecompLauncherDisablesUpdates();
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) failed.\n", g_failures);
         return 1;

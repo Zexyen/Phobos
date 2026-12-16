@@ -93,6 +93,9 @@ PackageKind DetectPackageKind(const Config& cfg);
 std::string ExpectedAssetName(const std::string& release_name, const std::string& version, PackageKind kind);
 const char* PackageLabel(PackageKind kind);
 
+/* Whether RecompLauncher manages updates for this session (RECOMPLAUNCHER=1). */
+bool IsManagedByRecompLauncher();
+
 /* Whether the current installation can be replaced in place (writable target dir & supported format). */
 bool CanInstallInPlace(const Config& cfg, std::string* reason = nullptr);
 
