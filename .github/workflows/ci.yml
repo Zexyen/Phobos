@@ -52,7 +52,7 @@ jobs:
 
       - name: Validate AC2 metadata and settings asset generator
         run: |
-          python -c "import json; json.load(open('games/ac2/game.json')); json.load(open('launcher/settings.json'))"
+          python -c "import json; json.load(open('games/ac2/game.json')); s = json.load(open('launcher/settings.json')); m = json.load(open('recomplauncher.json')); assert m['format'] == 1 and m['repo'] == 'Zexyen/Phobos'; known = {r['key'] for t in s['tabs'] for r in t['rows']}; missing = {k for entry in m['settings'] for k in ([entry['slider']['key']] if 'slider' in entry else [k for c in entry.get('choices', []) for k in c.get('set', {})]) if k not in known}; assert not missing, f'Unknown settings in recomplauncher.json: {missing}'"
           python games/ac2/port/gen_settings_assets.py \
             --catalog launcher/settings.json \
             --fonts games/ac2/port/fonts \
