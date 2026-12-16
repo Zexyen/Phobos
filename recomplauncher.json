@@ -1,0 +1,517 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Phobos",
+  "repo": "Zexyen/Phobos",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your disc image (.iso, .chd, or .cue with .bin) of Armored Core 2 (USA), serial SLUS-20014.",
+      "help": "NTSC-U PlayStation 2 release (SLUS-20014). Verified by SYSTEM.CNF and the SLUS_200.14 SHA-256.",
+      "role": "game",
+      "formats": [
+        {
+          "type": "file",
+          "extensions": ["iso", "chd", "cue", "bin"]
+        }
+      ],
+      "check": {
+        "iso9660": "SLUS_200.14",
+        "ids": ["SLUS-20014"]
+      },
+      "dumps": [
+        {
+          "name": "USA",
+          "size": 3546906624,
+          "crc32": "f4c00f6e"
+        }
+      ]
+    }
+  ],
+  "start": {
+    "program": [
+      "ac2.exe",
+      "AC2-PC-linux-x64.AppImage",
+      "ac2"
+    ],
+    "args": [
+      "--no-launcher",
+      "--game",
+      "{input:game}",
+      "--data",
+      "{data}"
+    ]
+  },
+  "system": {
+    "windows": {
+      "version": "10",
+      "graphics": {
+        "vulkan": "1.1"
+      }
+    },
+    "linux": {
+      "glibc": "2.35",
+      "graphics": {
+        "vulkan": "1.1"
+      }
+    }
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "ini",
+      "file": [
+        { "path": "{data}/pc_settings.ini" }
+      ],
+      "game_path": "disc",
+      "always": {
+        "update_check": "off"
+      }
+    }
+  ],
+  "saves": [
+    "{data}/memcard",
+    "{data}/pc_settings.ini"
+  ],
+  "folders": {
+    "data": [{ "path": "{data}" }],
+    "saves": [{ "path": "{data}/memcard" }],
+    "logs": [{ "path": "{data}" }],
+    "mods": [{ "path": "{data}/texture pack" }]
+  },
+  "looks": {
+    "graphics": "vulkan"
+  },
+  "exit_codes": {
+    "65": "The selected disc image isn't a valid Armored Core 2 (USA, SLUS-20014) disc. Pick your copy again on the game's page.",
+    "66": "The disc image file could not be found. Pick your copy again on the game's page.",
+    "70": "Your processor doesn't support SSE4.1 (or AVX2 with the SSE4 fallback missing), which Phobos requires."
+  },
+  "groups": [
+    { "id": "Advanced", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "Internal rendering resolution. Higher scales are sharper and use more GPU; 6x is 4K.",
+      "choices": [
+        { "label": "1x (640x448)", "set": { "resolution": "original" } },
+        { "label": "2x (1280x896)", "set": { "resolution": "2x" } },
+        { "label": "3x (1920x1344)", "set": { "resolution": "3x" } },
+        { "label": "4x (2560x1792)", "set": { "resolution": "4x" } },
+        { "label": "5x (3200x2240)", "set": { "resolution": "5x" } },
+        { "label": "6x (4K)", "set": { "resolution": "6x" } },
+        { "label": "Match Display", "set": { "resolution": "display" } }
+      ],
+      "defaults": { "resolution": "original" }
+    },
+    {
+      "id": "frame_rate",
+      "label": "Frame Rate",
+      "group": "Display",
+      "help": "Target frames per second during gameplay. Simulation and physics stay at 60 Hz with interpolated motion.",
+      "choices": [
+        { "label": "60 (Original)", "set": { "frame_rate": "60" } },
+        { "label": "120", "set": { "frame_rate": "120" } },
+        { "label": "144", "set": { "frame_rate": "144" } },
+        { "label": "Display", "set": { "frame_rate": "display" } },
+        { "label": "Unlocked", "set": { "frame_rate": "unlocked" } }
+      ],
+      "defaults": { "frame_rate": "60" }
+    },
+    {
+      "id": "aspect",
+      "label": "Aspect Ratio",
+      "group": "Display",
+      "help": "Hor+ widescreen scaling with aspect-corrected HUD and menus.",
+      "choices": [
+        { "label": "4:3", "set": { "aspect": "4:3" } },
+        { "label": "16:10", "set": { "aspect": "16:10" } },
+        { "label": "16:9", "set": { "aspect": "16:9" } },
+        { "label": "21:9", "set": { "aspect": "21:9" } },
+        { "label": "32:9", "set": { "aspect": "32:9" } },
+        { "label": "Auto (Fill Window)", "set": { "aspect": "auto" } }
+      ],
+      "defaults": { "aspect": "4:3" }
+    },
+    {
+      "id": "hud_layout",
+      "label": "HUD Layout",
+      "group": "Display",
+      "help": "Push outer HUD elements to the screen corners or keep them inside the 4:3 safe area.",
+      "choices": [
+        { "label": "Corners", "set": { "hud_layout": "corners" } },
+        { "label": "Centered (4:3)", "set": { "hud_layout": "centered" } }
+      ],
+      "defaults": { "hud_layout": "corners" }
+    },
+    {
+      "id": "menu_layout",
+      "label": "Menu Layout",
+      "group": "Display",
+      "help": "Extend menu bars across the full screen width or keep panels in the 4:3 safe area.",
+      "choices": [
+        { "label": "Extended", "set": { "menu_layout": "extended" } },
+        { "label": "Centered (4:3)", "set": { "menu_layout": "centered" } }
+      ],
+      "defaults": { "menu_layout": "extended" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Fullscreen",
+      "group": "Display",
+      "help": "Play in a window or fullscreen. Alt+Enter or F11 also toggles it in-game.",
+      "choices": [
+        { "label": "Windowed", "set": { "fullscreen": "off" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "on" } }
+      ],
+      "defaults": { "fullscreen": "off" }
+    },
+    {
+      "id": "fullscreen_mode",
+      "label": "Fullscreen Mode",
+      "group": "Display",
+      "help": "Borderless switches cleanly between windows; Exclusive switches the display to 60 or 120 Hz.",
+      "choices": [
+        { "label": "Borderless", "set": { "fullscreen_mode": "borderless" } },
+        { "label": "Exclusive (60/120 Hz)", "set": { "fullscreen_mode": "exclusive" } }
+      ],
+      "defaults": { "fullscreen_mode": "borderless", "fullscreen": "off" },
+      "when": { "fullscreen": "on" }
+    },
+    {
+      "id": "vsync",
+      "label": "V-Sync",
+      "group": "Display",
+      "help": "Wait for the screen refresh to prevent tearing.",
+      "choices": [
+        { "label": "Off", "set": { "vsync": "off" } },
+        { "label": "On", "set": { "vsync": "on" } }
+      ],
+      "defaults": { "vsync": "off" }
+    },
+    {
+      "id": "vrr",
+      "label": "Variable Refresh Rate",
+      "group": "Display",
+      "help": "Sync presentation with a G-Sync or FreeSync display.",
+      "choices": [
+        { "label": "Off", "set": { "vrr": "off" } },
+        { "label": "On", "set": { "vrr": "on" } }
+      ],
+      "defaults": { "vrr": "off" }
+    },
+    {
+      "id": "hdr",
+      "label": "HDR Output",
+      "group": "Display",
+      "help": "Output HDR10 or scRGB on supported displays, expanding bright highlights while keeping menus at paper white.",
+      "choices": [
+        { "label": "Off", "set": { "hdr": "off" } },
+        { "label": "On", "set": { "hdr": "on" } }
+      ],
+      "defaults": { "hdr": "off" }
+    },
+    {
+      "id": "hdr_peak_nits",
+      "label": "HDR Peak Brightness (nits)",
+      "group": "Display",
+      "help": "Match your HDR display's peak luminance in nits.",
+      "slider": {
+        "key": "hdr_peak_nits",
+        "min": 400,
+        "max": 2000,
+        "step": 100,
+        "format": "%d"
+      },
+      "defaults": { "hdr_peak_nits": "1000", "hdr": "off" },
+      "when": { "hdr": "on" }
+    },
+    {
+      "id": "hdr_paper_white",
+      "label": "HDR Paper White (nits)",
+      "group": "Display",
+      "help": "Reference SDR white and UI brightness in nits while HDR is active.",
+      "slider": {
+        "key": "hdr_paper_white",
+        "min": 100,
+        "max": 400,
+        "step": 25,
+        "format": "%d"
+      },
+      "defaults": { "hdr_paper_white": "200", "hdr": "off" },
+      "when": { "hdr": "on" }
+    },
+    {
+      "id": "antialiasing",
+      "label": "Anti-Aliasing",
+      "group": "Graphics",
+      "help": "Post-process edge smoothing: FXAA is fast and soft, SMAA is sharper.",
+      "choices": [
+        { "label": "Off", "set": { "antialiasing": "off" } },
+        { "label": "FXAA", "set": { "antialiasing": "fxaa" } },
+        { "label": "SMAA", "set": { "antialiasing": "smaa" } }
+      ],
+      "defaults": { "antialiasing": "off" }
+    },
+    {
+      "id": "msaa",
+      "label": "MSAA",
+      "group": "Graphics",
+      "help": "Multisample anti-aliasing on 3D geometry edges.",
+      "choices": [
+        { "label": "Off", "set": { "msaa": "off" } },
+        { "label": "2x", "set": { "msaa": "2x" } },
+        { "label": "4x", "set": { "msaa": "4x" } },
+        { "label": "8x", "set": { "msaa": "8x" } }
+      ],
+      "defaults": { "msaa": "off" }
+    },
+    {
+      "id": "hd_textures",
+      "label": "Built-in HD Texture Pack",
+      "group": "Graphics",
+      "help": "Real-time GPU edge-aware texture upscaling with mipmaps and 16x anisotropic filtering. Press Tab in-game to compare.",
+      "choices": [
+        { "label": "On", "set": { "hd_textures": "on" } },
+        { "label": "Off", "set": { "hd_textures": "off" } }
+      ],
+      "defaults": { "hd_textures": "on" }
+    },
+    {
+      "id": "hd_texture_scale",
+      "label": "HD Texture Scale",
+      "group": "Graphics",
+      "help": "Upscale factor for the built-in HD texture pack.",
+      "choices": [
+        { "label": "2x", "set": { "hd_texture_scale": "2x" } },
+        { "label": "4x", "set": { "hd_texture_scale": "4x" } }
+      ],
+      "defaults": { "hd_texture_scale": "4x", "hd_textures": "on" },
+      "when": { "hd_textures": "on" }
+    },
+    {
+      "id": "texture_pack",
+      "label": "Custom Texture Pack",
+      "group": "Graphics",
+      "help": "Load custom PCSX2-format replacement textures from the mods folder.",
+      "choices": [
+        { "label": "On", "set": { "texture_pack": "on" } },
+        { "label": "Off", "set": { "texture_pack": "off" } }
+      ],
+      "defaults": { "texture_pack": "on" }
+    },
+    {
+      "id": "master_volume",
+      "label": "Master Volume",
+      "group": "Audio",
+      "help": "Overall game volume from 0% to 100%.",
+      "slider": {
+        "key": "master_volume",
+        "min": 0,
+        "max": 100,
+        "step": 5,
+        "format": "%d"
+      },
+      "defaults": { "master_volume": "50" }
+    },
+    {
+      "id": "controller_layout",
+      "label": "Controller Layout",
+      "group": "Controls",
+      "help": "Classic uses original PS2 controls; Modern uses a twin-stick layout during missions and arena.",
+      "choices": [
+        { "label": "Classic", "set": { "controller_layout": "classic" } },
+        { "label": "Modern (Twin-Stick)", "set": { "controller_layout": "modern" } }
+      ],
+      "defaults": { "controller_layout": "classic" }
+    },
+    {
+      "id": "invert_look_y",
+      "label": "Invert Look Y",
+      "group": "Controls",
+      "help": "Invert vertical right-stick look in Modern controller layout.",
+      "choices": [
+        { "label": "Off", "set": { "invert_look_y": "off" } },
+        { "label": "On", "set": { "invert_look_y": "on" } }
+      ],
+      "defaults": { "invert_look_y": "off", "controller_layout": "classic" },
+      "when": { "controller_layout": "modern" }
+    },
+    {
+      "id": "mouse_look",
+      "label": "Mouse Camera",
+      "group": "Controls",
+      "help": "Use raw mouse look in missions and arena (releases cursor automatically in menus).",
+      "choices": [
+        { "label": "On", "set": { "mouse_look": "on" } },
+        { "label": "Off", "set": { "mouse_look": "off" } }
+      ],
+      "defaults": { "mouse_look": "on" }
+    },
+    {
+      "id": "mouse_sensitivity",
+      "label": "Mouse Sensitivity",
+      "group": "Controls",
+      "help": "Mouse camera turning speed (10% to 200%).",
+      "slider": {
+        "key": "mouse_sensitivity",
+        "min": 10,
+        "max": 200,
+        "step": 10,
+        "format": "%d"
+      },
+      "defaults": { "mouse_sensitivity": "100", "mouse_look": "on" },
+      "when": { "mouse_look": "on" }
+    },
+    {
+      "id": "invert_mouse_y",
+      "label": "Invert Mouse Y",
+      "group": "Controls",
+      "help": "Invert vertical mouse camera pitch.",
+      "choices": [
+        { "label": "Off", "set": { "invert_mouse_y": "off" } },
+        { "label": "On", "set": { "invert_mouse_y": "on" } }
+      ],
+      "defaults": { "invert_mouse_y": "off", "mouse_look": "on" },
+      "when": { "mouse_look": "on" }
+    },
+    {
+      "id": "button_prompts",
+      "label": "Button Prompts",
+      "group": "Controls",
+      "help": "Button icons shown in menus and Key Assign. Auto switches live between Keyboard, PlayStation, Xbox, and Switch.",
+      "choices": [
+        { "label": "Auto", "set": { "button_prompts": "auto" } },
+        { "label": "PlayStation", "set": { "button_prompts": "playstation" } },
+        { "label": "Xbox", "set": { "button_prompts": "xbox" } },
+        { "label": "Nintendo Switch", "set": { "button_prompts": "switch" } },
+        { "label": "Keyboard", "set": { "button_prompts": "keyboard" } }
+      ],
+      "defaults": { "button_prompts": "auto" }
+    },
+    {
+      "id": "renderer",
+      "label": "Renderer",
+      "group": "Advanced",
+      "help": "Graphics backend. Automatic uses Vulkan (with Software SDL as fallback).",
+      "choices": [
+        { "label": "Automatic", "set": { "renderer": "auto" } },
+        { "label": "Vulkan", "set": { "renderer": "vulkan" } },
+        { "label": "Software (SDL)", "set": { "renderer": "sdl" } }
+      ],
+      "defaults": { "renderer": "auto" }
+    },
+    {
+      "id": "frame_pacing",
+      "label": "Frame Pacing",
+      "group": "Advanced",
+      "help": "Pace frame presentation evenly for smooth motion.",
+      "choices": [
+        { "label": "On", "set": { "frame_pacing": "on" } },
+        { "label": "Off", "set": { "frame_pacing": "off" } }
+      ],
+      "defaults": { "frame_pacing": "on" }
+    },
+    {
+      "id": "refresh_lock",
+      "label": "Refresh Lock",
+      "group": "Advanced",
+      "help": "Lock frame timing to the display refresh rate when VRR is off.",
+      "choices": [
+        { "label": "On", "set": { "refresh_lock": "on" } },
+        { "label": "Off", "set": { "refresh_lock": "off" } }
+      ],
+      "defaults": { "refresh_lock": "on" }
+    },
+    {
+      "id": "gpu_boost",
+      "label": "GPU Boost",
+      "group": "Advanced",
+      "help": "Keep NVIDIA GPU clocks steady to avoid hitches; turn off to save battery.",
+      "choices": [
+        { "label": "On", "set": { "gpu_boost": "on" } },
+        { "label": "Off", "set": { "gpu_boost": "off" } }
+      ],
+      "defaults": { "gpu_boost": "on" }
+    },
+    {
+      "id": "fast_loading",
+      "label": "Fast Loading",
+      "group": "Advanced",
+      "help": "Read the disc image at PC speed instead of PS2 DVD drive speed.",
+      "choices": [
+        { "label": "Off (Original Speed)", "set": { "fast_loading": "off" } },
+        { "label": "On", "set": { "fast_loading": "on" } }
+      ],
+      "defaults": { "fast_loading": "off" }
+    },
+    {
+      "id": "native_video",
+      "label": "Native MPEG-2 Video",
+      "group": "Advanced",
+      "help": "Decode FMVs natively to a progressive GPU texture; off uses software IPU emulation.",
+      "choices": [
+        { "label": "On", "set": { "native_video": "on" } },
+        { "label": "Off", "set": { "native_video": "off" } }
+      ],
+      "defaults": { "native_video": "on" }
+    },
+    {
+      "id": "vu_fast",
+      "label": "VU1 Fast Mode",
+      "group": "Advanced",
+      "help": "Skip unused VU1 flag updates for faster geometry processing; off is exact.",
+      "choices": [
+        { "label": "On", "set": { "vu_fast": "on" } },
+        { "label": "Off", "set": { "vu_fast": "off" } }
+      ],
+      "defaults": { "vu_fast": "on" }
+    },
+    {
+      "id": "fps_counter",
+      "label": "FPS Counter",
+      "group": "Advanced",
+      "help": "Show the frame rate in the corner of the screen. F1 also toggles it.",
+      "choices": [
+        { "label": "Off", "set": { "fps_counter": "off" } },
+        { "label": "On", "set": { "fps_counter": "on" } }
+      ],
+      "defaults": { "fps_counter": "off" }
+    },
+    {
+      "id": "fps_detail",
+      "label": "Detailed FPS Stats",
+      "group": "Advanced",
+      "help": "Show CPU thread and GPU load alongside the FPS counter.",
+      "choices": [
+        { "label": "Off", "set": { "fps_detail": "off" } },
+        { "label": "On", "set": { "fps_detail": "on" } }
+      ],
+      "defaults": { "fps_detail": "off", "fps_counter": "off" },
+      "when": { "fps_counter": "on" }
+    }
+  ],
+  "actions": [
+    {
+      "id": "saves",
+      "label": "Open Saves Folder",
+      "help": "Your virtual PS2 memory card saves.",
+      "open": "saves"
+    },
+    {
+      "id": "mods",
+      "label": "Open Mods Folder",
+      "help": "Custom PCSX2-format HD texture packs (PNG or DDS).",
+      "open": "mods"
+    },
+    {
+      "id": "cache",
+      "label": "Clear Shader Cache",
+      "help": "Vulkan GPU pipeline cache. Clearing forces pipelines to rebuild on the next start.",
+      "clear": "data/cache"
+    }
+  ]
+}
