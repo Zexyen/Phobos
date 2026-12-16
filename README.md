@@ -14,24 +14,49 @@ host. It runs directly on your machine, not in an emulator.
 
 ## Status
 
-Early bring-up, not playable yet.
+Playable early preview (`v0.1`). Prebuilt releases for Windows x64 and Linux x64
+(`.AppImage` and `.tar.gz`) are available on
+[GitHub Releases](https://github.com/Zexyen/Phobos/releases). Expect bugs and
+rough edges, especially in later missions and garage edge cases.
 
-- The intro movie and its audio play, and the game reaches the title screen,
-  the main menu and the first mission.
-- VU0 and VU1 microcode execute natively on x86-64: static ELF discovery
-  (`engine/tools/vudiscover.py`) and recorded manifests (`--vu-record`) compile
-  microprograms ahead of time (`vurecomp.py`), and any unrecorded, dynamically
-  loaded, or runtime-modified microcode (including fresh local builds without
-  `vu_programs.txt`) is compiled on the fly by the native x86-64 SSE4.1 JIT
-  (`PS2HOST_VU_JIT=0` or `--vu-interpret` falls back to the interpreter).
-- Sound is native: host code in place of the game's four IOP sound modules
-  (FSIOPSND, MODMIDI, MODHSYN, SDRDRV) backed by a native host 48 kHz audio
-  mixer (`games/ac2/port/sound/mixer.cpp`) instead of the emulated SPU2.
-  `AC2_SOUND_SPU2=1` routes the native driver through the emulated SPU2 as an
-  A/B reference, and `AC2_SOUND_VM=1` runs the originals in the IOP interpreter.
+- **Native runtime:** statically recompiled x86-64 executable with automatic
+  AVX2 / SSE4.1 CPU dispatch, native VU0/VU1 microcode execution (ahead-of-time
+  compilation via `engine/tools/vudiscover.py` and recorded manifests, with an
+  on-the-fly x86-64 SSE4.1 JIT for unrecorded or dynamically loaded microcode;
+  `PS2HOST_VU_JIT=0` or `--vu-interpret` falls back to the interpreter), native
+  MPEG-2 FMV playback, and optimized GS/VIF/DMA paths.
+- **Native audio:** host reimplementation of the game's four IOP sound modules
+  (FSIOPSND, MODMIDI, MODHSYN, SDRDRV) backed by a native 48 kHz audio mixer
+  (`games/ac2/port/sound/mixer.cpp`) instead of the emulated SPU2
+  (`AC2_SOUND_SPU2=1` routes through the emulated SPU2 as an A/B reference, and
+  `AC2_SOUND_VM=1` runs the originals in the IOP interpreter).
+- **PC enhancements:** resolution scaling up to 6x (4K) or native display
+  resolution, arbitrary aspect ratios (`4:3` through `32:9` or custom) with
+  customizable HUD (`F10`), high frame rate (60/120/144/Display/Unlocked with
+  60 Hz simulation), HDR (HDR10 PQ / scRGB), built-in HD texture pack and
+  custom texture pack support, DualShock 2 / modern controller / keyboard / raw
+  mouse camera with dynamic button prompts, built-in Affogato launcher with
+  in-app updates, and an in-game settings overlay (`F9` or `L3 + R3`).
 
 What the binary has revealed so far is in
 [games/ac2/docs/FINDINGS.md](games/ac2/docs/FINDINGS.md).
+
+## Playing
+
+Download the latest build from
+[GitHub Releases](https://github.com/Zexyen/Phobos/releases):
+
+- **Windows x64:** extract `AC2-PC-*-windows-x64.zip` to a writable folder and
+  run `ac2.exe`.
+- **Linux x64 (AppImage):** `chmod +x AC2-PC-*-linux-x64.AppImage` and run it.
+- **Linux x64 (Tarball):** extract `AC2-PC-*-linux-x64.tar.gz` and run `./ac2`.
+
+You need Windows 10/11 x64 or Linux x86-64, a Vulkan 1.1+ GPU, a 64-bit CPU
+with SSE4.1 (AVX2 recommended; `ac2-sse4` is bundled and selected
+automatically on older CPUs), and your own disc image of *Armored Core 2*
+(USA, `SLUS-200.14`) in `.iso`, `.chd`, or `.cue`/`.bin` format. On first
+launch, point the built-in Affogato launcher at your disc image (or place it
+beside the executable or AppImage).
 
 ## Layout
 
@@ -53,11 +78,12 @@ build output are generated from your disc and are never committed.
 - Linux x86-64 or Windows 10/11 x64
 - Python 3.10+
 - clang (Linux) or Visual Studio 2022 with C++ (Windows), plus CMake and Ninja
-- A GPU with Vulkan 1.1 or later, and a CPU with AVX2
-- Your own disc image of Armored Core 2 (USA), SLUS-200.14, as an `.iso` or
-  a `.chd`. The port reads a CHD directly; the Python tools build libchdr with
-  CMake the first time they open one (or set `PS2_LIBCHDR` to a libchdr you
-  already have).
+- A GPU with Vulkan 1.1 or later, and a 64-bit CPU with SSE4.1 (AVX2
+  recommended; pass `--sse4` to `port.py` for an SSE4.1 build)
+- Your own disc image of Armored Core 2 (USA), SLUS-200.14, as an `.iso`,
+  `.chd`, or `.cue`/`.bin`. The port reads CHD directly; the Python tools build
+  libchdr with CMake the first time they open one (or set `PS2_LIBCHDR` to a
+  libchdr you already have).
 
 ## Building
 
@@ -111,10 +137,10 @@ SYSTEM edits the same `pc_settings.ini` that the in-game F9 panel and the game
 read, which sits beside the built executable. Every setting the engine and the
 port actually use for AC2 is in [`launcher/settings.json`](launcher/settings.json).
 
-> **Engine changes.** Getting AC2 to boot took fixes in the engine (DMA,
-> CD-ROM, file I/O, pad, GS field timing, IOP timers and a Linux build path in
-> `port.py`) that aren't upstream yet. Until they are, the `engine` submodule
-> as pinned won't build this port on its own.
+> **Engine submodule.** `engine/` tracks the
+> [Zexyen/ps2-port-engine](https://github.com/Zexyen/ps2-port-engine) fork,
+> which includes the AC2 host, renderer, audio, FMV, and Linux build changes on
+> top of upstream `ps2-port-engine`.
 
 ## Brand
 
@@ -153,5 +179,6 @@ This repository contains original code and documentation only. It
 redistributes no game code or assets and needs the player's own copy of the
 game.
 
-The code and documentation here are licensed under the MIT License, see
-[LICENSE](LICENSE). The `engine` submodule has its own MIT license.
+The original code and documentation in this repository are licensed under the
+MIT License, see [LICENSE](LICENSE) (this does not cover *Armored Core 2*, its
+code, or its assets). The `engine` submodule has its own MIT license.
