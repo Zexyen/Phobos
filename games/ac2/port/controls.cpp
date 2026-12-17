@@ -360,17 +360,12 @@ void AcInputUpdateOverride(lifted::Context& c) {
     }
 
     const u64 frame = ps2host::FrameNumber();
-    if (player == 0) {
-        g_last_mission_frame = frame;
-        g_seen_mission = true;
-    }
-
     ps2host::Memory& mem = ps2host::GuestMemory();
     const s8 game_mode = s8(mem.Read(kGameStateBase + kGameModeOffset, 1));
     const bool human = (player == 0 && game_mode != 1) || (player == 1 && game_mode == 3);
     const bool input_locked = s8(mem.Read(kGameStateBase + kInputLockedOffset, 1)) != 0;
     const u8 mission_state = u8(mem.Read(kGameStateBase + kMissionStateOffset, 1));
-    const bool mission_ending = u8(mission_state - 3u) < 3u;
+    const bool mission_ending = !ShouldUseMissionKeyboardMode(mission_state);
     const u32 ac_base = kAcArrayBase + player * kAcStructStride;
     const s32 ac_ap = s32(mem.Read(ac_base + kAcApOffset, 4));
     const u32 cam_base = kCameraArrayBase + player * kCameraStride;
@@ -378,11 +373,18 @@ void AcInputUpdateOverride(lifted::Context& c) {
     const bool controllable = human && !input_locked && !mission_ending && ac_ap > 0 && cam_mode <= 1u;
 
     if (player == 0) {
+        if (!mission_ending) {
+            g_last_mission_frame = frame;
+            g_seen_mission = true;
+        } else {
+            g_seen_mission = false;
+        }
         if (controllable && !ps2host::PcMenuOpen() && !ps2host::hud::EditorOn()) {
             g_last_live_gameplay_frame = frame;
             g_seen_live_gameplay = true;
             SyncMouseCapture(true);
         } else {
+            g_seen_live_gameplay = false;
             SyncMouseCapture(false);
         }
     }
@@ -543,6 +545,8 @@ MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, fl
 }
 
 bool ShouldResetStateTimerOnMouseLook(u16 ac_state) { return ac_state == kAcStateIdle; }
+
+bool ShouldUseMissionKeyboardMode(u8 mission_state) { return u8(mission_state - 3u) >= 3u; }
 
 void RotateThirdPersonPrevEye(float prev_eye[3], const float prev_target[3], float height_off, float dyaw,
                               float dpitch) {

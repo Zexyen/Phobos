@@ -66,6 +66,14 @@ MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, fl
    walk startup, boost, boost-stop, landing, and blade transitions. */
 bool ShouldResetStateTimerOnMouseLook(u16 ac_state);
 
+/* Returns whether Ac2KeyboardMapper() should stay in mission mode (emitting
+   only Start/Select at the DBC pad level). AC2 keeps calling F_00138AB8 from
+   F_00108338 / F_00109300 during mission_state 3, 4, and 5 (fade-out and
+   post-battle screens), where gameplay buttons are zeroed and F_0012B600 /
+   F_001306B4 poll raw menu buttons (Cross/Circle/Select for Arena/VS Retry,
+   Exit, and Replay, and Cross/Circle in mode 0 state 5). */
+bool ShouldUseMissionKeyboardMode(u8 mission_state);
+
 /* Rotates AC2's 3rd-person camera prev_eye (cam + 0x10) around the camera
    pivot (prev_target - (0, height_off, 0)) by (dyaw, dpitch) so AC2's 0.13
    eye-follow smoothing keeps translational weight and wall raycast while

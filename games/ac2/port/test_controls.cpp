@@ -15,6 +15,7 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -22,6 +23,7 @@
 #include "ps2host/host.h"
 #include "ps2host/hud.h"
 #include "ps2host/memory.h"
+#include "ps2host/platform.h"
 #include "ps2host/run.h"
 #include "ps2host/settings.h"
 
@@ -36,6 +38,8 @@ u64 g_frame = 100;
 bool g_focused = true;
 bool g_mouse_captured = false;
 int g_f0013e9d0_calls = 0;
+u16 (*g_keyboard_mapper)() = nullptr;
+std::set<int> g_keys_down;
 
 float ReadF32(u32 addr) {
     const u32 bits = u32(g_mem.Read(addr, 4));
@@ -113,13 +117,13 @@ const char* FunctionName(u32) { return nullptr; }
 void Override(u32 address, GuestFunction function, const char*) { g_overrides[address] = function; }
 
 void SetControllerFilter(void (*)(HostPadState*)) {}
-void SetKeyboardMapper(u16 (*)()) {}
+void SetKeyboardMapper(u16 (*mapper)()) { g_keyboard_mapper = mapper; }
 void AddPortOptions(const std::vector<PortOption>&) {}
 
 u64 FrameNumber() { return g_frame; }
 bool WindowFocused() { return g_focused; }
 bool KeysScripted() { return false; }
-bool HostKeyDown(int) { return false; }
+bool HostKeyDown(int vk) { return g_keys_down.count(vk) != 0; }
 bool PcMenuOpen() { return false; }
 
 bool TakeHostMouse(HostMouseState* state) {
@@ -235,11 +239,119 @@ void TestMouseCameraPreservesActiveStateTimer() {
     EXPECT(g_f0013e9d0_calls > 0);
 }
 
+void TestShouldUseMissionKeyboardMode() {
+    EXPECT(ac2::ShouldUseMissionKeyboardMode(0u));  // Live gameplay
+    EXPECT(ac2::ShouldUseMissionKeyboardMode(1u));  // Fade in
+    EXPECT(ac2::ShouldUseMissionKeyboardMode(2u));  // Cutscene fade out
+    EXPECT(!ac2::ShouldUseMissionKeyboardMode(3u)); // Post-battle / abort fade out
+    EXPECT(!ac2::ShouldUseMissionKeyboardMode(4u)); // Mission end fade out
+    EXPECT(!ac2::ShouldUseMissionKeyboardMode(5u)); // Arena / VS / post-battle prompt
+    EXPECT(ac2::ShouldUseMissionKeyboardMode(6u));  // Cutscene white flash
+}
+
+void TestArenaDefeatEnablesMenuKeys() {
+    using namespace ps2host::bindings;
+    ac2::RegisterControlOverrides();
+    auto it_input = g_overrides.find(0x00138AB8u);
+    EXPECT(it_input != g_overrides.end());
+    EXPECT(g_keyboard_mapper != nullptr);
+    if (it_input == g_overrides.end() || !g_keyboard_mapper) return;
+
+    constexpr u32 kAc0 = 0x002BB8F0u;
+    constexpr u32 kCam0 = 0x002B6080u;
+    constexpr u32 kGameState = 0x002B67D0u;
+
+    auto step_ac_input = [&](u32 ra) {
+        ++g_frame;
+        lifted::Context c{};
+        c.r[4] = 0u;
+        c.r[5] = 0u;
+        c.r[31] = ra;
+        it_input->second(c);
+    };
+
+    auto map_key = [&](int vk) -> u16 {
+        g_keys_down.clear();
+        g_keys_down.insert(vk);
+        const u16 mask = g_keyboard_mapper();
+        g_keys_down.clear();
+        return mask;
+    };
+
+    // Live Arena battle (game_mode=2, mission_state=0): mission keyboard mode
+    // only emits Start (Esc/Enter) and Select (M) at the DBC pad level.
+    g_mem.Write(kGameState + 0x132u, 2u, 1);  // Arena
+    g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
+    g_mem.Write(kAc0 + 0x04u, 5000u, 4);      // AP > 0
+    g_mem.Write(kCam0 + 0x00u, 0u, 1);        // 3rd-person camera
+    step_ac_input(0x001089DCu);               // kRaSingleMain
+    EXPECT(g_mouse_captured);
+    EXPECT(map_key('X') == 0u);
+    EXPECT(map_key('C') == 0u);
+    EXPECT(map_key(VK_SPACE) == 0u);
+    EXPECT(map_key('M') == Bit(kSelect));
+    EXPECT(map_key(VK_ESCAPE) == Bit(kStart));
+
+    // Arena defeat (mission_state=5): F_00108338 keeps calling F_00138AB8 from
+    // kRaSingleMain while F_0012B600 displays HUD slot 26 (Retry/Exit/Replay)
+    // and polls raw Cross (0x4000), Circle (0x2000), and Select (0x0001).
+    g_mem.Write(kGameState + 0x11Du, 5u, 1);  // mission_state = post-battle
+    g_mem.Write(kAc0 + 0x04u, 0u, 4);         // AP = 0 (defeated)
+    step_ac_input(0x001089DCu);
+    EXPECT(!g_mouse_captured);
+    EXPECT(map_key('X') == Bit(kCross));
+    EXPECT(map_key(VK_SPACE) == Bit(kCross));
+    EXPECT(map_key('C') == Bit(kCircle));
+    EXPECT(map_key(VK_ESCAPE) == Bit(kCircle));
+    EXPECT(map_key(VK_BACK) == Bit(kSelect));
+
+    // Repeated frames in mission_state=5 must stay in menu mode (no relapse).
+    step_ac_input(0x001089DCu);
+    EXPECT(map_key('X') == Bit(kCross));
+    EXPECT(map_key('C') == Bit(kCircle));
+
+    // 2P Splitscreen VS post-battle prompt (game_mode=3, kRaVsMain, state=5).
+    g_mem.Write(kGameState + 0x132u, 3u, 1);  // 2P VS
+    g_mem.Write(kGameState + 0x11Du, 5u, 1);  // post-battle prompt
+    step_ac_input(0x00109B78u);               // kRaVsMain
+    EXPECT(map_key('X') == Bit(kCross));
+    EXPECT(map_key('C') == Bit(kCircle));
+    EXPECT(map_key(VK_BACK) == Bit(kSelect));
+
+    // Retrying the Arena match transitions through state 3 (fade out) back to
+    // state 0 (live), restoring mission keyboard mode immediately.
+    g_mem.Write(kGameState + 0x132u, 2u, 1);
+    g_mem.Write(kGameState + 0x11Du, 3u, 1);
+    step_ac_input(0x001089DCu);
+    EXPECT(map_key('X') == Bit(kCross));
+
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);
+    g_mem.Write(kAc0 + 0x04u, 5000u, 4);
+    step_ac_input(0x001089DCu);
+    EXPECT(g_mouse_captured);
+    EXPECT(map_key('X') == 0u);
+    EXPECT(map_key('C') == 0u);
+    EXPECT(map_key('M') == Bit(kSelect));
+
+    // In-mission cutscenes (mission_state=0, input_locked=1) keep mission
+    // keyboard mode so Esc still emits Start (cutscene skip) and releases mouse.
+    g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
+    g_mem.Write(kGameState + 0x11Cu, 1u, 1);  // input_locked = 1
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);  // live cutscene
+    step_ac_input(0x001089DCu);
+    EXPECT(!g_mouse_captured);
+    EXPECT(map_key(VK_ESCAPE) == Bit(kStart));
+    EXPECT(map_key('X') == 0u);
+}
+
 }  // namespace
 
 int main() {
     TestShouldResetStateTimer();
     TestMouseCameraPreservesActiveStateTimer();
+    TestShouldUseMissionKeyboardMode();
+    TestArenaDefeatEnablesMenuKeys();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

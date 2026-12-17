@@ -73,6 +73,16 @@ enters through `F_00138AB8(player, buttons)`.
   sticks or digital buttons, and rotates `cam->prev_eye` around
   `prev_target - (0, height_off, 0)` by `(dyaw, dpitch)` in mode 0 so AC2 keeps
   its translational smoothing and wall raycast with zero angular lag.
+- Post-battle / mission-ending states (`0x002B67D0 + 0x11D` in `{3, 4, 5}`):
+  `F_00108338` and `F_00109300` keep calling `F_00138AB8` with zeroed gameplay
+  buttons (`0x0010897C..0x0010898C`) while `F_0012B600` (`0x0012B9C4..0x0012BBA4`)
+  and `F_001306B4` (`0x0013073C..0x001307A4`) display HUD slot 26 (`F_0011D3D0`
+  -> `F_0011D0D8`, Arena/VS Retry/Exit/Replay prompt) in state `5` and poll raw
+  pad buttons (`-0x4e08($gp)`): Cross (`0x4000`) = Retry, Circle (`0x2000`) =
+  Exit, Select (`0x0001`) = Replay (and `0x6000` Cross|Circle in mode 0 state 5).
+  `AcInputUpdateOverride` clears mission keyboard mode while `mission_state` is
+  in `{3, 4, 5}` (`ShouldUseMissionKeyboardMode`) so `Ac2KeyboardMapper` emits
+  regular menu keys (`X`/`Space`, `C`/`Esc`, `Backspace`) on post-battle prompts.
 
 ## Button Prompts & Key Assign UI
 
