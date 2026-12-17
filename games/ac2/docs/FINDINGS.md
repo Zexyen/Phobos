@@ -83,6 +83,16 @@ enters through `F_00138AB8(player, buttons)`.
   `AcInputUpdateOverride` clears mission keyboard mode while `mission_state` is
   in `{3, 4, 5}` (`ShouldUseMissionKeyboardMode`) so `Ac2KeyboardMapper` emits
   regular menu keys (`X`/`Space`, `C`/`Esc`, `Backspace`) on post-battle prompts.
+- Pause menu (`F_001030A0`): copies the displayed 640x224 framebuffer into the
+  Z-buffer's VRAM at `0x1180` (`fbp=0x8C`) via local-to-local BITBLT
+  (`F_001129A8` -> `F_00129B68`), redraws it dimmed (`F_001036E0` -> `F_0010C950`,
+  `TEX0` `tbp=0x1180` `1024x256` `CLAMP=0`), and draws the `PAUSE` banner
+  (`F_00102D88`). On the pause screen (`$s6 == 0`), `Start` (`0x0008`) resumes
+  and `Select` (`0x0001`) quits immediately in Arena/VS (`game_mode != 0`) or
+  opens the `"Do you want to abort?"` confirmation (`F_00199810` / `F_00199D00`,
+  `$s6 == 1`) in missions, where `Cross` (`0x4000`) confirms and `Circle`
+  (`0x2000`) cancels after a 144-frame (`0x90`) wait. `MapNativeKeyboardMenu`
+  accepts both gameplay Select (`M`) and menu Select (`Backspace`) in `in_pause`.
 
 ## Button Prompts & Key Assign UI
 
