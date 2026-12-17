@@ -2829,8 +2829,7 @@ address,name,status,source,notes
 0x001FDE30,lifted::F_001FDE30,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
 0x001FDFF8,lifted::F_001FDFF8,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
 0x001FE060,lifted::F_001FE060,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
-0x001FE1E0,lifted::F_001FE1E0,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
-0x001FE3C8,lifted::F_001FE3C8,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
+0x001FE1D8,lifted::F_001FE1D8,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
 0x001FE670,lifted::F_001FE670,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
 0x001FE8C0,lifted::F_001FE8C0,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
 0x001FE948,lifted::F_001FE948,lifted,src/lifted/,lifted instruction by instruction; registers and memory differential-tested against the original
