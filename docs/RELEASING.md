@@ -36,15 +36,53 @@ The archive names match what `updater.cpp` looks for on `https://github.com/Zexy
 
 ## Cutting a release
 
-Releases must be built either on a maintainer machine or on a **private self-hosted Linux runner** that has `Armored Core 2 (USA).iso` / `SLUS_200.14` locally (never on public GitHub-hosted runners).
+Releases are built locally on the maintainer's Linux workstation via [`scripts/release.py`](../scripts/release.py), with [`.github/workflows/release-build.yml`](../.github/workflows/release-build.yml) kept as a manual `workflow_dispatch` fallback on the private Proxmox runner pool (never on public GitHub-hosted runners).
 
-## CI & automated release builders
+### Fast local release workflow (recommended)
 
-- **Clean-room PR CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): runs on ephemeral Proxmox LXC runners (`[self-hosted, linux, x64, proxmox]`) with zero game material. Builds `ee_core` and `derive_core`, runs the full engine and Affogato Python test suites, validates `game.json` / `settings.json` / `gen_settings_assets.py`, and builds & runs `ps2host_tests` and `ps2gpu_tests` (on Mesa lavapipe).
-- **Self-hosted release builder** ([`.github/workflows/release-build.yml`](../.github/workflows/release-build.yml)): runs on `[self-hosted, linux, x64, proxmox]` via `workflow_dispatch` or `v*` tag push.
+Building on a Linux dev machine keeps persistent caches across releases (Docker image & volumes, `ccache`, shared `FetchContent` deps in `~/.cache/ps2port/deps`, `xwin` sysroot in `~/.cache/ps2port/xwin`, Rust `ee_core`, incremental Ninja builds, and `verdicts.json` in `~/.local/share/ac2-release/`), turning multi-step releases into a few-minute incremental build.
+
+> **Linux glibc compatibility:** Always leave `--linux-mode docker` (the default) enabled for public Linux releases so binaries link against Ubuntu 22.04's **glibc 2.35** (compatible with Ubuntu 22.04+, Debian 12+, SteamOS, and Fedora 36+). Building `--linux-mode native` on rolling distros (e.g. Arch/CachyOS with glibc 2.44) produces binaries that will not start on older distros.
+
+#### One-time machine setup
+
+1. Start Docker (`sudo systemctl enable --now docker`) so `linux.py` can build inside the Ubuntu 22.04 container.
+2. Ensure `clang-cl`, `lld-link`, `llvm-rc`, `llvm-lib`, `glslang`, `cmake`, `ninja`, `cargo`, and `gh` (authenticated via `gh auth login`) are available.
+3. Stage your verified `SLUS_200.14` (and optional `vu_programs.txt`) outside the repository:
+   ```sh
+   python3 scripts/release.py stage --from "/path/to/Armored Core 2 (USA).iso"
+   # Optionally also stage a recorded VU1 manifest:
+   # python3 scripts/release.py stage --from /path/to/SLUS_200.14 --vu-manifest /path/to/vu_programs.txt
+   ```
+4. Verify everything is ready:
+   ```sh
+   python3 scripts/release.py doctor
+   ```
+
+#### Building and publishing a release
+
+1. Bump `"version"` in [`games/ac2/game.json`](../games/ac2/game.json), update `Known issues` in [`games/ac2/port/release/README.txt`](../games/ac2/port/release/README.txt), commit, and merge to `main`.
+2. Build, verify, package, checksum, tag, and upload a draft GitHub Release in one command:
+   ```sh
+   python3 scripts/release.py build --publish --tag
+   ```
+   Useful flags:
+   - `python3 scripts/release.py build` — build & package locally into `games/ac2/build/release/` without publishing.
+   - `--linux-only` / `--windows-only` — build a single platform.
+   - `--no-verify` or `--skip-lift` — fast local test builds (blocked from `--publish` unless `--allow-unverified` is passed).
+   - `--no-draft` — publish immediately instead of creating a draft release.
+   - `--scrub` — remove `games/ac2/extracted/` and `games/ac2/src/` after packaging (omitted by default locally to preserve incremental builds).
+   - `--jobs N --lto-jobs M` — override compile / ThinLTO link parallelism.
+
+## CI & fallback release builder
+
+- **Clean-room PR CI** ([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)): runs on GitHub runners for PRs and ephemeral Proxmox LXC runners (`[self-hosted, linux, x64, proxmox]`) for pushes to `main` with zero game material. Builds `ee_core` and `derive_core`, runs the full engine, Affogato, and release-script Python test suites, validates `game.json` / `settings.json` / `gen_settings_assets.py`, and builds & runs `ps2host_tests` and `ps2gpu_tests` (on Mesa lavapipe).
+- **Manual fallback release builder** ([`.github/workflows/release-build.yml`](../.github/workflows/release-build.yml)): triggered manually via `workflow_dispatch` on `[self-hosted, linux, x64, proxmox]` (tag pushes no longer auto-trigger it).
   - Toggleable artifacts: **Linux `.tar.gz`**, **Linux `.AppImage`**, and **Windows `.zip`** (via `win_cross.py`), plus `SHA256SUMS.txt` and optional draft GitHub Release publishing.
-  - **Runner setup**: on the Proxmox runner host (`gh-runner-pool`), `SLUS_200.14` and `vu_programs.txt` live under `/var/lib/gh-runner-pool/repo-files/Zexyen/Phobos/opt/ac2/` and are pushed into `/opt/ac2/` only for `Zexyen/Phobos` jobs (or override with repository variables `AC2_ELF_PATH` / `AC2_DISC_PATH` / `AC2_VU_MANIFEST_PATH`). Docker is used by default for Ubuntu 22.04 (glibc 2.35) Linux builds; pass `linux_build_mode=native` to build with the runner's host toolchain instead.
+  - **Runner setup**: on the Proxmox runner host (`gh-runner-pool`), `SLUS_200.14` and `vu_programs.txt` live under `/var/lib/gh-runner-pool/repo-files/Zexyen/Phobos/opt/ac2/` and are pushed into `/opt/ac2/` only for `Zexyen/Phobos` jobs (or override with repository variables `AC2_ELF_PATH` / `AC2_DISC_PATH` / `AC2_VU_MANIFEST_PATH`). `/var/cache/gh-runner` persists `verdicts.json`, `deps/`, and `xwin/` across ephemeral runs.
   - `games/ac2/extracted/` and `games/ac2/src/` are scrubbed in an `always()` cleanup step at the end of every run.
+
+## Manual step-by-step build (advanced)
 
 ### 1. Prepare metadata
 

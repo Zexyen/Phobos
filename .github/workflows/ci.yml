@@ -47,8 +47,8 @@ jobs:
       - name: Build native Rust extensions
         run: python engine/tools/build_native.py
 
-      - name: Run engine and launcher Python tests
-        run: pytest engine/tests launcher/test_affogato.py
+      - name: Run engine, launcher, and release script Python tests
+        run: pytest engine/tests launcher/test_affogato.py scripts/test_release.py
 
       - name: Validate AC2 metadata and settings asset generator
         run: |
