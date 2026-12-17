@@ -691,9 +691,12 @@ u16 MapNativeKeyboardMenu(const ps2host::bindings::Table& menu_keys, const ps2ho
     if (!TableUsesKey(menu_keys, VK_SPACE) && key_down(VK_SPACE)) out |= Bit(kCross);
 
     if (in_pause) {
-        // In AC2's pause menu, Start resumes and Circle cancels abort confirm.
+        // In AC2's pause menu, Start resumes, Select starts mission/arena abort,
+        // and Circle cancels abort confirm. Accept the gameplay Select key (M by
+        // default) alongside menu Select (Backspace), matching in_map.
         if (key_down(VK_ESCAPE)) out |= u16(Bit(kStart) | Bit(kCircle));
         if (play_keys.physical[kStart] && key_down(play_keys.physical[kStart])) out |= Bit(kStart);
+        if (play_keys.physical[kSelect] && key_down(play_keys.physical[kSelect])) out |= Bit(kSelect);
     } else if (in_map) {
         // In the mission map overlay, Select or Circle closes the map.
         if (key_down(VK_ESCAPE)) out |= u16(Bit(kSelect) | Bit(kCircle));
@@ -875,7 +878,7 @@ void RegisterControlOverrides() {
         {kTriangle, "Change weapon (also wheel)"},
         {kL1, "Extension"},
         {kR3, "Center camera (also MMB)"},
-        {kSelect, "Map"},
+        {kSelect, "Map / Select"},
         {kStart, "Pause (also Esc)"},
     };
     play_page.changed = ReloadPlayKeys;

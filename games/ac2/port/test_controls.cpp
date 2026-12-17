@@ -40,6 +40,7 @@ bool g_mouse_captured = false;
 int g_f0013e9d0_calls = 0;
 u16 (*g_keyboard_mapper)() = nullptr;
 std::set<int> g_keys_down;
+void (*g_on_f001030a0)() = nullptr;
 
 float ReadF32(u32 addr) {
     const u32 bits = u32(g_mem.Read(addr, 4));
@@ -68,7 +69,9 @@ void Expect(bool cond, const char* expr, int line) {
 }  // namespace
 
 void F_00102AC8(lifted::Context&) {}
-void F_001030A0(lifted::Context&) {}
+void F_001030A0(lifted::Context&) {
+    if (g_on_f001030a0) g_on_f001030a0();
+}
 void F_0013E9D0(lifted::Context&) { ++g_f0013e9d0_calls; }
 
 void F_00138AB8(lifted::Context& c) {
@@ -345,6 +348,70 @@ void TestArenaDefeatEnablesMenuKeys() {
     EXPECT(map_key('X') == 0u);
 }
 
+void TestPauseMenuSelectAndAbortKeys() {
+    using namespace ps2host::bindings;
+    const Table menu = ac2::DefaultMenuKeys();
+    Table play = ac2::DefaultGameplayKeys();
+
+    auto map_pause = [&](int vk) -> u16 {
+        g_keys_down.clear();
+        g_keys_down.insert(vk);
+        const u16 mask = ac2::MapNativeKeyboardMenu(
+            menu, play, /*in_mission=*/false, /*in_pause=*/true, /*in_map=*/false,
+            [](int key) { return g_keys_down.count(key) != 0; });
+        g_keys_down.clear();
+        return mask;
+    };
+
+    // Pause screen: both gameplay Select (M) and menu Select (Backspace) emit
+    // Select to trigger abort; Esc/Enter resume, X/Space confirm, C/Esc cancel.
+    EXPECT(map_pause('M') == Bit(kSelect));
+    EXPECT(map_pause(VK_BACK) == Bit(kSelect));
+    EXPECT(map_pause(VK_ESCAPE) == u16(Bit(kStart) | Bit(kCircle)));
+    EXPECT(map_pause(VK_RETURN) == Bit(kStart));
+    EXPECT(map_pause('X') == Bit(kCross));
+    EXPECT(map_pause(VK_SPACE) == Bit(kCross));
+    EXPECT(map_pause('C') == Bit(kCircle));
+
+    // Rebound gameplay Select key is honored in the pause menu as well.
+    play.physical[kSelect] = 'N';
+    EXPECT(map_pause('N') == Bit(kSelect));
+    EXPECT(map_pause('M') == 0u);
+    EXPECT(map_pause(VK_BACK) == Bit(kSelect));
+
+    // End-to-end through PauseMenuOverride (F_001030A0): releases mouse capture
+    // and maps M, Backspace, X, Space, C, and Esc while inside the pause loop.
+    ac2::RegisterControlOverrides();
+    auto it_pause = g_overrides.find(0x001030A0u);
+    EXPECT(it_pause != g_overrides.end());
+    EXPECT(g_keyboard_mapper != nullptr);
+    if (it_pause == g_overrides.end() || !g_keyboard_mapper) return;
+
+    static bool checked_inside_pause = false;
+    checked_inside_pause = false;
+    g_on_f001030a0 = [] {
+        checked_inside_pause = true;
+        EXPECT(!g_mouse_captured);
+        auto map_live = [](int vk) -> u16 {
+            g_keys_down.clear();
+            g_keys_down.insert(vk);
+            const u16 mask = g_keyboard_mapper();
+            g_keys_down.clear();
+            return mask;
+        };
+        EXPECT(map_live('M') == Bit(kSelect));
+        EXPECT(map_live(VK_BACK) == Bit(kSelect));
+        EXPECT(map_live('X') == Bit(kCross));
+        EXPECT(map_live(VK_SPACE) == Bit(kCross));
+        EXPECT(map_live('C') == Bit(kCircle));
+        EXPECT(map_live(VK_ESCAPE) == u16(Bit(kStart) | Bit(kCircle)));
+    };
+    lifted::Context c{};
+    it_pause->second(c);
+    g_on_f001030a0 = nullptr;
+    EXPECT(checked_inside_pause);
+}
+
 }  // namespace
 
 int main() {
@@ -352,6 +419,7 @@ int main() {
     TestMouseCameraPreservesActiveStateTimer();
     TestShouldUseMissionKeyboardMode();
     TestArenaDefeatEnablesMenuKeys();
+    TestPauseMenuSelectAndAbortKeys();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;
