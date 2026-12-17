@@ -1,9 +1,10 @@
-name: Release Builders
+name: Release Builders (Fallback)
 
+# Primary releases are built locally on the maintainer's Linux workstation via
+# `python3 scripts/release.py build --publish` (see docs/RELEASING.md).
+# This workflow is kept as a manual workflow_dispatch fallback on the self-hosted
+# Proxmox runner pool; tag pushes no longer trigger it automatically.
 on:
-  push:
-    tags:
-      - "v*"
   workflow_dispatch:
     inputs:
       linux_tarball:
@@ -26,11 +27,11 @@ on:
           - docker
           - native
       verify_lift:
-        description: "Run full lift.py --structure verification (always on for v* tags)"
+        description: "Run full lift.py --structure verification"
         type: boolean
-        default: false
+        default: true
       publish_release:
-        description: "Create/update GitHub Release (always on for v* tags)"
+        description: "Create/update GitHub Release"
         type: boolean
         default: false
       draft_release:
@@ -69,27 +70,13 @@ jobs:
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "expected_sha=${EXPECTED_SHA}" >> "$GITHUB_OUTPUT"
 
-          if [ "${GITHUB_EVENT_NAME}" = "push" ] && [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            if [ "${GITHUB_REF_NAME}" != "v${VERSION}" ]; then
-              echo "::error::Tag ${GITHUB_REF_NAME} does not match games/ac2/game.json version (${VERSION})"
-              exit 1
-            fi
-            LINUX_TARBALL=true
-            LINUX_APPIMAGE=true
-            WINDOWS_ZIP=true
-            LINUX_MODE=docker
-            VERIFY_LIFT=true
-            PUBLISH_RELEASE=true
-            DRAFT_RELEASE=true
-          else
-            LINUX_TARBALL="${{ inputs.linux_tarball }}"
-            LINUX_APPIMAGE="${{ inputs.linux_appimage }}"
-            WINDOWS_ZIP="${{ inputs.windows_zip }}"
-            LINUX_MODE="${{ inputs.linux_build_mode }}"
-            VERIFY_LIFT="${{ inputs.verify_lift }}"
-            PUBLISH_RELEASE="${{ inputs.publish_release }}"
-            DRAFT_RELEASE="${{ inputs.draft_release }}"
-          fi
+          LINUX_TARBALL="${{ inputs.linux_tarball }}"
+          LINUX_APPIMAGE="${{ inputs.linux_appimage }}"
+          WINDOWS_ZIP="${{ inputs.windows_zip }}"
+          LINUX_MODE="${{ inputs.linux_build_mode }}"
+          VERIFY_LIFT="${{ inputs.verify_lift }}"
+          PUBLISH_RELEASE="${{ inputs.publish_release }}"
+          DRAFT_RELEASE="${{ inputs.draft_release }}"
 
           if [ "${LINUX_TARBALL}" != "true" ] && [ "${LINUX_APPIMAGE}" != "true" ] && [ "${WINDOWS_ZIP}" != "true" ]; then
             echo "::error::Select at least one release target (linux_tarball, linux_appimage, or windows_zip)"
@@ -104,6 +91,14 @@ jobs:
             LINUX_FMT=tar.gz
           else
             LINUX_FMT=none
+          fi
+
+          # Reuse persistent per-repo cache on the Proxmox pool when available.
+          if [ -d /var/cache/gh-runner ]; then
+            echo "PS2_DEPS_CACHE=/var/cache/gh-runner/deps" >> "$GITHUB_ENV"
+            if [ -z "${PS2_XWIN_DIR:-}" ]; then
+              echo "PS2_XWIN_DIR=/var/cache/gh-runner/xwin" >> "$GITHUB_ENV"
+            fi
           fi
 
           {
@@ -156,6 +151,12 @@ jobs:
       - name: Set up Rust
         if: steps.cfg.outputs.verify_lift == 'true'
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust builds (ee_core)
+        if: steps.cfg.outputs.verify_lift == 'true'
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: engine/native/ee_core
 
       - name: Stage and verify SLUS_200.14 from self-hosted runner
         run: |
