@@ -97,12 +97,15 @@ extern void F_00106B40(lifted::Context& c);
 extern void F_0019EDE0(lifted::Context& c);
 extern void F_00269500(lifted::Context& c);
 
-// HUD 256x256 ST sprite emitters (/255.0f UV divisor + CLAMP=REPEAT fix)
+// HUD / UI ST sprite emitters (/255.0f UV divisor + CLAMP=REPEAT fix)
 // and menu header text emitter (u1 = u0 + w + 1 bleed fix).
+extern void F_0010D5A8(lifted::Context& c);
 extern void F_001144A0(lifted::Context& c);
 extern void F_001146D8(lifted::Context& c);
 extern void F_00114800(lifted::Context& c);
 extern void F_00114A98(lifted::Context& c);
+extern void F_0019ECE0(lifted::Context& c);
+extern void F_001A0008(lifted::Context& c);
 extern void F_00232B90(lifted::Context& c);
 
 // 34 HUD slot draw handlers (table at 0x003C2AA0).
@@ -202,10 +205,13 @@ constexpr u32 kAddrTitleMenu = 0x00106B40u;
 constexpr u32 kAddrSplashBlit = 0x0019EDE0u;
 constexpr u32 kAddrFmvPlay = 0x00269500u;
 
+constexpr u32 kAddrUiSpriteD5A8 = 0x0010D5A8u;
 constexpr u32 kAddrHudSprite44A0 = 0x001144A0u;
 constexpr u32 kAddrHudTexSetup = 0x001146D8u;
 constexpr u32 kAddrHudGlyph4800 = 0x00114800u;
 constexpr u32 kAddrHudGlyph4A98 = 0x00114A98u;
+constexpr u32 kAddrUiSpriteECE0 = 0x0019ECE0u;
+constexpr u32 kAddrUiSpriteA0008 = 0x001A0008u;
 constexpr u32 kAddrMenuHeaderText = 0x00232B90u;
 
 // Context IDs for ps2host::hud keys ("hud.<context>.<object>.<cell>").
@@ -560,6 +566,8 @@ struct DrawScope {
 DrawScope g_scope{};
 int g_vs_split_depth = 0;
 int g_hud_clamp_depth = 0;
+int g_st255_d5a8_depth = 0;
+int g_st255_msgbox_depth = 0;
 int g_menu_header_text_depth = 0;
 
 bool HudTexDims(u64 tex0, float& w, float& h) {
@@ -582,6 +590,26 @@ bool IsTex256x256(u64 tex0) {
 // and pushing the radar backdrop past row 87 into row 88). Rescaling by
 // ((W-1)/W, (H-1)/H) restores exact texel alignment.
 constexpr float kHudStFix = 255.0f / 256.0f;
+
+bool PatchUnitStQuad(u32 st_ptr, float s_fix, float t_fix, u32 saved[4]) {
+    if (st_ptr == 0u) return false;
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    for (int i = 0; i < 4; ++i) {
+        saved[i] = u32(mem.Read(st_ptr + u32(i * 4), 4));
+        const float f = BitsToFloat(saved[i]);
+        if (!(f >= 0.0f && f <= 1.01f)) return false;
+    }
+    for (int i = 0; i < 4; ++i) {
+        const float scale = (i & 1) ? t_fix : s_fix;
+        mem.Write(st_ptr + u32(i * 4), FloatToBits(BitsToFloat(saved[i]) * scale), 4);
+    }
+    return true;
+}
+
+void RestoreStQuad(u32 st_ptr, const u32 saved[4]) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    for (int i = 0; i < 4; ++i) mem.Write(st_ptr + u32(i * 4), saved[i], 4);
+}
 
 void FixHudSpriteStPacket(u32 packet_addr) {
     ps2host::Memory& mem = ps2host::GuestMemory();
@@ -1245,7 +1273,51 @@ void SplashBlitOverride(lifted::Context& c) {
     next.id.cell[1] = 'C';
     next.id.cell[2] = 0;
     ScopedDraw guard(next);
+    ++g_st255_d5a8_depth;
     F_0019EDE0(c);
+    --g_st255_d5a8_depth;
+}
+
+void UiSpriteECE0Override(lifted::Context& c) {
+    ++g_st255_d5a8_depth;
+    F_0019ECE0(c);
+    --g_st255_d5a8_depth;
+}
+
+void UiSpriteD5A8Override(lifted::Context& c) {
+    if (g_st255_d5a8_depth <= 0) {
+        F_0010D5A8(c);
+        return;
+    }
+    const u32 st_ptr = u32(c.r[7]);
+    u32 saved[4] = {};
+    const bool patched = PatchUnitStQuad(st_ptr, kHudStFix, kHudStFix, saved);
+    if (patched) ++g_hud_clamp_depth;
+    F_0010D5A8(c);
+    if (patched) {
+        --g_hud_clamp_depth;
+        RestoreStQuad(st_ptr, saved);
+    }
+}
+
+void UiSpriteA0008Override(lifted::Context& c) {
+    // F_00199098 submits textured 256x256 HUD message-box header sprites with
+    // pre-divided /255.0f ST floats and CLAMP_1 = 0 (REPEAT). Only adjust
+    // textured 256x256 calls (PRIM.TME = bit 19 of GIFtag high word t0).
+    const bool textured = (u32(c.r[8]) & 0x00080000u) != 0u;
+    const u32 st_ptr = u32(c.r[7]);
+    if (g_st255_msgbox_depth <= 0 || !textured || !IsTex256x256(c.r[6])) {
+        F_001A0008(c);
+        return;
+    }
+    u32 saved[4] = {};
+    const bool patched = PatchUnitStQuad(st_ptr, kHudStFix, kHudStFix, saved);
+    if (patched) ++g_hud_clamp_depth;
+    F_001A0008(c);
+    if (patched) {
+        --g_hud_clamp_depth;
+        RestoreStQuad(st_ptr, saved);
+    }
 }
 
 void FmvPlayOverride(lifted::Context& c) {
@@ -1291,7 +1363,9 @@ void MsgBoxDrawOverride(lifted::Context& c) {
         if (ps2host::hud::Hidden(next.id)) return;
     }
     ScopedDraw guard(next);
+    ++g_st255_msgbox_depth;
     F_00199098(c);
+    --g_st255_msgbox_depth;
 }
 
 void PauseDrawOverride(lifted::Context& c) {
@@ -1318,30 +1392,12 @@ void HudSprite44A0Override(lifted::Context& c) {
     u32 saved[4] = {};
     bool patched = false;
     if (fix) {
-        const float s_fix = (tw - 1.0f) / tw;
-        const float t_fix = (th - 1.0f) / th;
-        ps2host::Memory& mem = ps2host::GuestMemory();
-        bool in_unit = true;
-        for (int i = 0; i < 4; ++i) {
-            saved[i] = u32(mem.Read(st_ptr + u32(i * 4), 4));
-            const float f = BitsToFloat(saved[i]);
-            if (!(f >= 0.0f && f <= 1.01f)) in_unit = false;
-        }
-        if (in_unit) {
-            for (int i = 0; i < 4; ++i) {
-                const float scale = (i & 1) ? t_fix : s_fix;
-                mem.Write(st_ptr + u32(i * 4), FloatToBits(BitsToFloat(saved[i]) * scale), 4);
-            }
-            patched = true;
-        }
+        patched = PatchUnitStQuad(st_ptr, (tw - 1.0f) / tw, (th - 1.0f) / th, saved);
         ++g_hud_clamp_depth;
     }
     F_001144A0(c);
     if (fix) --g_hud_clamp_depth;
-    if (patched) {
-        ps2host::Memory& mem = ps2host::GuestMemory();
-        for (int i = 0; i < 4; ++i) mem.Write(st_ptr + u32(i * 4), saved[i], 4);
-    }
+    if (patched) RestoreStQuad(st_ptr, saved);
 }
 
 void HudTexSetupOverride(lifted::Context& c) {
@@ -1646,6 +1702,9 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrFmvPlay, FmvPlayOverride, "AC2 native 4:3 pillarboxing during FMV playback");
 
     // HUD / Menu UI text UV and clamp precision fixes.
+    ps2host::Override(kAddrUiSpriteD5A8, UiSpriteD5A8Override, "AC2 UI: exact 1/256 ST divisor and CLAMP wrap for F_0019ECE0/EDE0");
+    ps2host::Override(kAddrUiSpriteECE0, UiSpriteECE0Override, "AC2 UI: flag F_0019ECE0 /255.0f ST divisor fix");
+    ps2host::Override(kAddrUiSpriteA0008, UiSpriteA0008Override, "AC2 MESSAGE box: exact 1/256 ST divisor and CLAMP wrap");
     ps2host::Override(kAddrHudSprite44A0, HudSprite44A0Override, "AC2 HUD: exact 1/256 ST divisor and CLAMP wrap");
     ps2host::Override(kAddrHudTexSetup, HudTexSetupOverride, "AC2 HUD: CLAMP wrap on 256x256 HUD sheets");
     ps2host::Override(kAddrHudGlyph4800, HudGlyph4800Override, "AC2 HUD: exact 1/256 ST divisor for glyph sprites");
