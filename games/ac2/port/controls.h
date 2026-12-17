@@ -60,6 +60,12 @@ float MouseRadiansPerPixel(int sensitivity_percent);
 MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, float pitch_max, float dx, float dy,
                                      float rad_per_px, bool invert_y);
 
+/* Returns whether mouse camera movement may reset AC2's per-state frame
+   counter (ac + 0xCE4). Only safe while standing idle (state 0, where
+   F_0013B938 uses it as a 30 s idle timeout); active states use it to gate
+   walk startup, boost, boost-stop, landing, and blade transitions. */
+bool ShouldResetStateTimerOnMouseLook(u16 ac_state);
+
 /* Rotates AC2's 3rd-person camera prev_eye (cam + 0x10) around the camera
    pivot (prev_target - (0, height_off, 0)) by (dyaw, dpitch) so AC2's 0.13
    eye-follow smoothing keeps translational weight and wall raycast while

@@ -131,6 +131,14 @@ jobs:
             -o build/host-tests/test_github_updater
           ./build/host-tests/test_github_updater
 
+      - name: Build and run AC2 controls tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2/port/controls.cpp games/ac2/port/test_controls.cpp \
+            -o build/host-tests/test_controls
+          ./build/host-tests/test_controls
+
       - name: Build and run AC2 native audio mixer parity tests
         run: |
           clang++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Werror -pthread \
