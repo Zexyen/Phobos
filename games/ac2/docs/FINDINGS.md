@@ -50,12 +50,13 @@ enters through `F_00138AB8(player, buttons)`.
 
 - AC struct array: `0x002BB8F0 + player * 0x38E0`:
   - `+0x04` `s32` AP (`<= 0` when destroyed)
+  - `+0x0C` `u16` current AC state ID (`0` = standing idle; `1` = walk startup, `5` = ground boost, `6` = boost stop, `8` = airborne, `9` = landing, `11`/`12`/`13` = blade)
   - `+0x24` `s32` center-camera pitch lockout timer (27 frames from `0x004299C8`)
   - `+0x30` `f32` vertical look pitch angle in radians (clamped to `[-1.1781, +1.1781]`, i.e. ±67.5°, positive looks up)
   - `+0x40` `f32` vertical look pitch angular velocity
   - `+0x64` `f32` AC horizontal yaw angle in radians (increasing turns right; wrapped to `(-pi, +pi]` in `F_00139050`)
   - `+0xA8` `f32` AC horizontal yaw angular velocity (updated in `F_00140AF8`)
-  - `+0xCE4` `s32` idle animation timer
+  - `+0xCE4` `s32` per-state frame counter (incremented in `F_0013F8D8`, reset in `F_0013F960`; acts as the 30 s idle timeout in `F_0013B938` only when state `+0x0C == 0`)
   - `+0x730..0x74A` 14 active-high PS2 button masks populated from Key Config (`F_00145180`)
 - Inside `F_00138AB8`, `F_0013E9D0(ac)` runs after `prev_rot` is saved and
   before `F_00139050` (movement vector `F_00140BB8`, turning `F_00140AF8`,

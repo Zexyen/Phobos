@@ -7,12 +7,13 @@
  * always enters through F_00138AB8(player, buttons). Each AC struct
  * (0x002BB8F0 + player * 0x38E0) stores:
  *   +0x04  s32 AP (<= 0 when destroyed)
+ *   +0x0C  u16 current AC state ID (0 = standing idle; active states use +0xCE4)
  *   +0x24  s32 pitch center-camera lockout timer
  *   +0x30  f32 vertical look pitch angle in radians (clamped to [-1.1781, +1.1781])
  *   +0x40  f32 vertical look pitch angular velocity
  *   +0x64  f32 AC horizontal yaw angle in radians (increasing turns right)
  *   +0xA8  f32 AC horizontal yaw angular velocity (used by F_00140AF8)
- *   +0xCE4 s32 idle animation timer
+ *   +0xCE4 s32 per-state frame counter (F_0013F8D8; 30 s idle timeout only in state 0)
  *   +0x730..0x74A  14 active-high PS2 button masks (from AC2 Key Config)
  *
  * Inside F_00138AB8:
@@ -70,13 +71,15 @@ constexpr u32 kAcPitchUpdateAddr = 0x0013E9D0u;
 constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcStructStride = 0x38E0u;
 constexpr u32 kAcApOffset = 0x04u;
+constexpr u32 kAcStateOffset = 0x0Cu;
 constexpr u32 kAcPitchLockTimerOffset = 0x24u;
 constexpr u32 kAcPitchOffset = 0x30u;
 constexpr u32 kAcPitchVelOffset = 0x40u;
 constexpr u32 kAcYawOffset = 0x64u;
 constexpr u32 kAcYawVelOffset = 0xA8u;
 constexpr u32 kAcActionMasksOffset = 0x730u;
-constexpr u32 kAcIdleTimerOffset = 0xCE4u;
+constexpr u32 kAcStateTimerOffset = 0xCE4u;
+constexpr u16 kAcStateIdle = 0u;
 
 constexpr u32 kPitchConstantsAddr = 0x004299C8u;
 constexpr float kDefaultPitchMin = -1.1781f;  // -3*pi/8 (-67.5 deg)
@@ -481,7 +484,10 @@ void AcPitchAndMouseCameraOverride(lifted::Context& c) {
         mem.Write(ac_base + kAcPitchLockTimerOffset, 0u, 4);
     }
     if (delta.dyaw != 0.0f || delta.dpitch != 0.0f) {
-        mem.Write(ac_base + kAcIdleTimerOffset, 0u, 4);
+        const u16 ac_state = u16(mem.Read(ac_base + kAcStateOffset, 2));
+        if (ShouldResetStateTimerOnMouseLook(ac_state)) {
+            mem.Write(ac_base + kAcStateTimerOffset, 0u, 4);
+        }
 
         // Keep 3rd-person camera (mode 0) angularly locked to raw mouse
         // movement while preserving AC2's translational smoothing & wall raycast.
@@ -535,6 +541,8 @@ MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, fl
     out.dpitch = new_pitch - pitch;
     return out;
 }
+
+bool ShouldResetStateTimerOnMouseLook(u16 ac_state) { return ac_state == kAcStateIdle; }
 
 void RotateThirdPersonPrevEye(float prev_eye[3], const float prev_target[3], float height_off, float dyaw,
                               float dpitch) {
