@@ -59,7 +59,7 @@ jobs:
             --out-catalog /tmp/ac2_settings_catalog.inc \
             --out-fonts /tmp/ac2_settings_fonts.inc \
             --art-icon assets/icon.png \
-            --art-patch docs/brand/patch/nest-program-phobos-patch-256.png \
+            --art-patch docs/brand/patch/nest-program-phobos-patch-1024.png \
             --out-art /tmp/ac2_launcher_art.inc
 
   host-and-gpu-tests:

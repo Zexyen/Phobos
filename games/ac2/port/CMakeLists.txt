@@ -46,7 +46,7 @@ set(AC2_LAUNCHER_ART_INC ${AC2_SETTINGS_GEN_DIR}/launcher_art.inc)
 set(AC2_SETTINGS_JSON ${CMAKE_CURRENT_LIST_DIR}/../../../launcher/settings.json)
 set(AC2_SETTINGS_FONTS_DIR ${CMAKE_CURRENT_LIST_DIR}/fonts)
 set(AC2_ART_ICON ${CMAKE_CURRENT_LIST_DIR}/../../../assets/icon.png)
-set(AC2_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-phobos-patch-256.png)
+set(AC2_ART_PATCH ${CMAKE_CURRENT_LIST_DIR}/../../../docs/brand/patch/nest-program-phobos-patch-1024.png)
 add_custom_command(
     OUTPUT ${AC2_SETTINGS_CATALOG_INC} ${AC2_SETTINGS_FONTS_INC} ${AC2_LAUNCHER_ART_INC}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_LIST_DIR}/gen_settings_assets.py

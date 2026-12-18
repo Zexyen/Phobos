@@ -48,6 +48,9 @@ namespace {
 
 // ------------------------------------------------------------------ TrueType font cache
 
+constexpr int kMinFontPx = 8;
+constexpr int kMaxFontPx = 320;
+
 struct Glyph {
     int w = 0, h = 0;
     int xoff = 0, yoff = 0;
@@ -55,10 +58,17 @@ struct Glyph {
     std::vector<u8> bitmap;
 };
 
+struct OutlinedGlyph {
+    int bw = 0, bh = 0, pad = 0;
+    std::vector<u8> dil_stroke;
+    std::vector<u8> dil_glow;
+};
+
 struct FontBank {
     stbtt_fontinfo info[kFontCount]{};
     bool loaded[kFontCount]{};
     std::unordered_map<u64, Glyph> cache;
+    std::unordered_map<u64, OutlinedGlyph> outlined_cache;
 
     void EnsureLoaded() {
         if (loaded[0]) return;
@@ -71,10 +81,11 @@ struct FontBank {
 
     const Glyph& GetGlyph(FontId id, int px_size, int cp) {
         EnsureLoaded();
-        const int sz = std::clamp(px_size, 8, 96);
+        const int sz = std::clamp(px_size, kMinFontPx, kMaxFontPx);
         const u64 key = (u64(id) << 40) | (u64(sz) << 24) | u64(cp & 0xFFFFFF);
         auto it = cache.find(key);
         if (it != cache.end()) return it->second;
+        if (cache.size() >= 4096) cache.clear();
 
         Glyph g{};
         if (loaded[id]) {
@@ -96,9 +107,54 @@ struct FontBank {
         return cache.emplace(key, std::move(g)).first->second;
     }
 
+    const OutlinedGlyph& GetOutlinedGlyph(FontId id, int px_size, int cp, int pad, float stroke_r2, float glow_r2) {
+        const int sz = std::clamp(px_size, kMinFontPx, kMaxFontPx);
+        const u64 key = (u64(id) << 48) | (u64(pad & 0xFF) << 40) | (u64(sz) << 24) | u64(cp & 0xFFFFFF);
+        auto it = outlined_cache.find(key);
+        if (it != outlined_cache.end()) return it->second;
+        if (outlined_cache.size() >= 1024) outlined_cache.clear();
+
+        const Glyph& g = GetGlyph(id, sz, cp);
+        OutlinedGlyph og{};
+        if (g.w > 0 && g.h > 0) {
+            og.pad = pad;
+            og.bw = g.w + pad * 2;
+            og.bh = g.h + pad * 2;
+            og.dil_glow.assign(std::size_t(og.bw) * std::size_t(og.bh), 0);
+            og.dil_stroke.assign(std::size_t(og.bw) * std::size_t(og.bh), 0);
+            const int r = std::max(1, int(std::ceil(std::sqrt(glow_r2))));
+            for (int y = 0; y < og.bh; ++y) {
+                const int gy = y - pad;
+                const int dy0 = std::max(-r, -gy);
+                const int dy1 = std::min(r, g.h - 1 - gy);
+                for (int x2 = 0; x2 < og.bw; ++x2) {
+                    const int gx = x2 - pad;
+                    const int dx0 = std::max(-r, -gx);
+                    const int dx1 = std::min(r, g.w - 1 - gx);
+                    u8 m_stroke = 0, m_glow = 0;
+                    for (int dy = dy0; dy <= dy1; ++dy) {
+                        const int dy2 = dy * dy;
+                        const u8* srow = g.bitmap.data() + std::size_t(gy + dy) * std::size_t(g.w);
+                        for (int dx = dx0; dx <= dx1; ++dx) {
+                            const float d2 = float(dx * dx + dy2);
+                            if (d2 > glow_r2) continue;
+                            const u8 s = srow[gx + dx];
+                            if (s > m_glow) m_glow = s;
+                            if (d2 <= stroke_r2 && s > m_stroke) m_stroke = s;
+                        }
+                    }
+                    const std::size_t idx = std::size_t(y) * std::size_t(og.bw) + std::size_t(x2);
+                    og.dil_stroke[idx] = m_stroke;
+                    og.dil_glow[idx] = m_glow;
+                }
+            }
+        }
+        return outlined_cache.emplace(key, std::move(og)).first->second;
+    }
+
     void VerticalMetrics(FontId id, int px_size, float* ascent, float* descent) {
         EnsureLoaded();
-        const int sz = std::clamp(px_size, 8, 96);
+        const int sz = std::clamp(px_size, kMinFontPx, kMaxFontPx);
         if (!loaded[id]) {
             *ascent = float(sz) * 0.8f;
             *descent = -float(sz) * 0.2f;
@@ -137,7 +193,8 @@ struct FontBank {
         float w = 0.0f;
         std::size_t pos = 0;
         int prev = 0;
-        const float scale = loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, 8, 96))) : 0.0f;
+        const float scale =
+            loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, kMinFontPx, kMaxFontPx))) : 0.0f;
         while (pos < text.size()) {
             const int cp = NextCodepoint(text, &pos);
             if (prev && loaded[id]) w += float(stbtt_GetCodepointKernAdvance(&info[id], prev, cp)) * scale;
@@ -168,7 +225,8 @@ struct FontBank {
                   float baseline_y, Rgba color, float max_w = -1.0f) {
         EnsureLoaded();
         const std::string shown = max_w > 0.0f ? Truncate(id, px_size, letter_spacing, text, max_w) : text;
-        const float scale = loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, 8, 96))) : 0.0f;
+        const float scale =
+            loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, kMinFontPx, kMaxFontPx))) : 0.0f;
         float pen_x = x;
         std::size_t pos = 0;
         int prev = 0;
@@ -192,53 +250,41 @@ struct FontBank {
     }
 
     void DrawTextOutlined(Canvas& cv, FontId id, int px_size, float letter_spacing, const std::string& text, float x,
-                          float baseline_y, Rgba stroke, Rgba interior, Rgba glow) {
+                          float baseline_y, Rgba stroke, Rgba interior, Rgba glow, float ui_scale = 1.0f) {
         EnsureLoaded();
-        const float scale = loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, 8, 96))) : 0.0f;
+        const float scale =
+            loaded[id] ? stbtt_ScaleForPixelHeight(&info[id], float(std::clamp(px_size, kMinFontPx, kMaxFontPx))) : 0.0f;
+        const float sc = std::max(1.0f, ui_scale);
+        const float stroke_r = 1.42f * sc;
+        const float glow_r = 2.45f * sc;
+        const float stroke_r2 = stroke_r * stroke_r;
+        const float glow_r2 = glow_r * glow_r;
+        const int pad = std::clamp(int(std::ceil(glow_r)) + 1, 3, 16);
         float pen_x = x;
         std::size_t pos = 0;
         int prev = 0;
         while (pos < text.size()) {
             const int cp = NextCodepoint(text, &pos);
             if (prev && loaded[id]) pen_x += float(stbtt_GetCodepointKernAdvance(&info[id], prev, cp)) * scale;
+            const OutlinedGlyph& og = GetOutlinedGlyph(id, px_size, cp, pad, stroke_r2, glow_r2);
             const Glyph& g = GetGlyph(id, px_size, cp);
-            if (g.w > 0 && g.h > 0) {
-                const int pad = 3;
-                const int bw = g.w + pad * 2, bh = g.h + pad * 2;
-                std::vector<u8> dil_glow(std::size_t(bw) * std::size_t(bh), 0);
-                std::vector<u8> dil_stroke(std::size_t(bw) * std::size_t(bh), 0);
-                auto sample = [&](int sx, int sy) -> u8 {
-                    if (sx < 0 || sy < 0 || sx >= g.w || sy >= g.h) return 0;
-                    return g.bitmap[std::size_t(sy) * std::size_t(g.w) + std::size_t(sx)];
-                };
-                for (int y = 0; y < bh; ++y) {
-                    for (int x2 = 0; x2 < bw; ++x2) {
-                        const int gx = x2 - pad, gy = y - pad;
-                        u8 m_stroke = 0, m_glow = 0;
-                        for (int dy = -2; dy <= 2; ++dy) {
-                            for (int dx = -2; dx <= 2; ++dx) {
-                                const int d2 = dx * dx + dy * dy;
-                                const u8 s = sample(gx + dx, gy + dy);
-                                if (d2 <= 2 && s > m_stroke) m_stroke = s;
-                                if (d2 <= 6 && s > m_glow) m_glow = s;
-                            }
-                        }
-                        dil_stroke[std::size_t(y) * std::size_t(bw) + std::size_t(x2)] = m_stroke;
-                        dil_glow[std::size_t(y) * std::size_t(bw) + std::size_t(x2)] = m_glow;
-                    }
-                }
-                const int gx0 = int(std::round(pen_x)) + g.xoff - pad;
-                const int gy0 = int(std::round(baseline_y)) + g.yoff - pad;
-                for (int y = 0; y < bh; ++y) {
-                    for (int x2 = 0; x2 < bw; ++x2) {
-                        const std::size_t idx = std::size_t(y) * std::size_t(bw) + std::size_t(x2);
-                        const u8 orig = sample(x2 - pad, y - pad);
-                        const u8 gcov = dil_glow[idx];
+            if (g.w > 0 && g.h > 0 && og.bw > 0 && og.bh > 0) {
+                const int gx0 = int(std::round(pen_x)) + g.xoff - og.pad;
+                const int gy0 = int(std::round(baseline_y)) + g.yoff - og.pad;
+                for (int y = 0; y < og.bh; ++y) {
+                    const int sy = y - og.pad;
+                    for (int x2 = 0; x2 < og.bw; ++x2) {
+                        const int sx = x2 - og.pad;
+                        const std::size_t idx = std::size_t(y) * std::size_t(og.bw) + std::size_t(x2);
+                        const u8 orig = (sx >= 0 && sy >= 0 && sx < g.w && sy < g.h)
+                                            ? g.bitmap[std::size_t(sy) * std::size_t(g.w) + std::size_t(sx)]
+                                            : 0;
+                        const u8 gcov = og.dil_glow[idx];
                         if (gcov > 0) {
                             cv.Blend(gx0 + x2, gy0 + y, glow.r, glow.g, glow.b,
                                      u8((u32(gcov) * u32(glow.a) + 127u) / 255u));
                         }
-                        const u8 scov = dil_stroke[idx];
+                        const u8 scov = og.dil_stroke[idx];
                         if (scov > orig) {
                             const u8 edge = u8(scov - orig);
                             cv.Blend(gx0 + x2, gy0 + y, stroke.r, stroke.g, stroke.b,
@@ -382,8 +428,8 @@ void DrawText(Canvas& cv, FontId id, int px_size, float letter_spacing, const st
 }
 
 void DrawTextOutlined(Canvas& cv, FontId id, int px_size, float letter_spacing, const std::string& text, float x,
-                      float baseline_y, Rgba stroke, Rgba interior, Rgba glow) {
-    Fonts().DrawTextOutlined(cv, id, px_size, letter_spacing, text, x, baseline_y, stroke, interior, glow);
+                      float baseline_y, Rgba stroke, Rgba interior, Rgba glow, float scale) {
+    Fonts().DrawTextOutlined(cv, id, px_size, letter_spacing, text, x, baseline_y, stroke, interior, glow, scale);
 }
 
 void DrawTextCenteredV(Canvas& cv, FontId id, int px_size, float letter_spacing, const std::string& text, float x,
@@ -453,10 +499,15 @@ const std::vector<u32>& GetSpaceBackdrop(int w, int h) {
     const float vrx = float(w) * 0.55f;
     const float vry = float(h) * 0.55f;
 
+    const float sx = float(w) / 1280.0f;
+    const float sy = float(h) / 720.0f;
+    const float inv_sy = 720.0f / float(std::max(1, h));
+
     for (int y = 0; y < h; ++y) {
         const float dy = (float(y) - cy) / ry;
         const float vdy = (float(y) - vcy) / vry;
-        const float scan = (y % 3 == 0) ? 0.86f : 1.0f;
+        const int src_y = int(std::floor(float(y) * inv_sy + 1e-4f));
+        const float scan = (src_y % 3 == 0) ? 0.86f : 1.0f;
         for (int x = 0; x < w; ++x) {
             const float dx = (float(x) - cx) / rx;
             const float d = std::min(1.0f, std::sqrt(dx * dx + dy * dy));
@@ -488,8 +539,7 @@ const std::vector<u32>& GetSpaceBackdrop(int w, int h) {
 
     // Six radial perspective rays from the vanishing point (860, 330 in 1280x720).
     Canvas cv{w, h, &c.pixels};
-    const float sx = float(w) / 1280.0f;
-    const float sy = float(h) / 720.0f;
+    const float min_s = std::min(sx, sy);
     const float vx = 860.0f * sx;
     const float vy = 330.0f * sy;
     const Rgba ray_col = {29, 111, 216, 48};
@@ -501,8 +551,8 @@ const std::vector<u32>& GetSpaceBackdrop(int w, int h) {
         {860.0f * sx, -2270.0f * sy},
         {3675.0f * sx, -970.0f * sy},
     };
-    for (const Canvas::Pt& pt : rays) cv.DrawLineAA(vx, vy, pt.x, pt.y, ray_col, 1.0f);
-    cv.StrokeRect(0, 0, w, h, kWinBorder, 1);
+    for (const Canvas::Pt& pt : rays) cv.DrawLineAA(vx, vy, pt.x, pt.y, ray_col, std::max(1.0f, min_s));
+    cv.StrokeRect(0, 0, w, h, kWinBorder, std::max(1, int(std::round(min_s))));
     return c.pixels;
 }
 
@@ -563,7 +613,7 @@ void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& cr
     VerticalMetrics(kOrbitron900, ttl_px, &asc, &desc);
     const float head_baseline = S(26) + (S(40) + asc + desc * 0.5f) * 0.5f;
     DrawTextOutlined(cv, kOrbitron900, ttl_px, S(4.2f), title, S(36), head_baseline, kIce, {4, 14, 28, 225},
-                     {95, 224, 255, 72});
+                     {95, 224, 255, 72}, s);
     const float ttl_w = MeasureText(kOrbitron900, ttl_px, S(4.2f), title);
 
     const int crumb_px = std::max(10, int(std::round(S(15.5f))));
@@ -577,7 +627,8 @@ void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& cr
 
     const float bar_x = S(36) + ttl_w + S(16);
     const float bar_w = std::max(S(40), crumb_x - bar_x - S(18));
-    cv.DrawRightSlantBox(bar_x, S(35), bar_w, S(22), S(14), {44, 159, 196, 140}, {44, 159, 196, 38}, kLine);
+    cv.DrawRightSlantBox(bar_x, S(35), bar_w, S(22), S(14), {44, 159, 196, 140}, {44, 159, 196, 38}, kLine,
+                         std::max(1.0f, 1.1f * s));
 }
 
 void DrawShoulderGlyph(Canvas& cv, const RectF& r, const char* label, float s) {
@@ -589,7 +640,7 @@ void DrawShoulderGlyph(Canvas& cv, const RectF& r, const char* label, float s) {
         {r.x, r.y + r.h - rad},     {r.x, r.y + rad},
     };
     cv.FillPolygon(poly, 8, kGlyphBg);
-    cv.StrokePolygon(poly, 8, kLine, 1.1f);
+    cv.StrokePolygon(poly, 8, kLine, std::max(1.0f, 1.1f * s));
     DrawTextCentered(cv, kOrbitron700, std::max(8, int(std::round(10.0f * s))), 0.5f * s, label, r.x, r.y, r.w, r.h,
                      kText);
 }
@@ -634,8 +685,9 @@ void DrawAmberArrow(Canvas& cv, float cx, float cy, float s, bool right, bool br
 
 void DrawAspectMini(Canvas& cv, float x, float y, float w, float h, const std::string& val, const std::string& label,
                     float s) {
+    const int bdr = std::max(1, int(std::round(s)));
     cv.FillRect(int(x), int(y), int(w), int(h), {5, 13, 26, 255});
-    cv.StrokeRect(int(x), int(y), int(w), int(h), kLine, 1);
+    cv.StrokeRect(int(x), int(y), int(w), int(h), kLine, bdr);
 
     float rw = w, rh = h, rx = x, ry = y;
     float a = 0.0f, b = 0.0f;
@@ -649,10 +701,10 @@ void DrawAspectMini(Canvas& cv, float x, float y, float w, float h, const std::s
             ry = y + (h - rh) * 0.5f;
         }
     }
-    cv.FillRectGradV(int(rx) + 1, int(ry) + 1, std::max(1, int(rw) - 2), std::max(1, int(rh) - 2), {14, 42, 70, 255},
-                     {29, 18, 16, 255});
+    cv.FillRectGradV(int(rx) + bdr, int(ry) + bdr, std::max(1, int(rw) - 2 * bdr), std::max(1, int(rh) - 2 * bdr),
+                     {14, 42, 70, 255}, {29, 18, 16, 255});
     cv.StrokeDashedRect(int(rx), int(ry), std::max(2, int(rw)), std::max(2, int(rh)), kIce,
-                        std::max(3, int(std::round(5.0f * s))), std::max(2, int(std::round(3.0f * s))));
+                        std::max(3, int(std::round(5.0f * s))), std::max(2, int(std::round(3.0f * s))), bdr);
 
     const int lbl_px = std::max(8, int(std::round(9.5f * s)));
     DrawTextCenteredV(cv, kOrbitron700, lbl_px, 1.0f * s, ToUpper(label), x + 8.0f * s, y + 1.5f * s, 14.0f * s,
@@ -664,8 +716,9 @@ void DrawAspectMini(Canvas& cv, float x, float y, float w, float h, const std::s
 }
 
 void DrawBand(Canvas& cv, const RectF& band, const std::string& text, bool bad, float s) {
+    const int bdr = std::max(1, int(std::round(s)));
     cv.FillRect(int(band.x), int(band.y), int(band.w), int(band.h), kPanel2Bg);
-    cv.StrokeRect(int(band.x), int(band.y), int(band.w), int(band.h), bad ? kMars : kLine, 1);
+    cv.StrokeRect(int(band.x), int(band.y), int(band.w), int(band.h), bad ? kMars : kLine, bdr);
     const int band_px = std::max(11, int(std::round(18.0f * s)));
     DrawTextCenteredV(cv, kRajdhani600, band_px, 0.5f * s, text, band.x + 18.0f * s, band.y, band.h,
                       bad ? Rgba{255, 211, 192, 255} : Rgba{231, 244, 250, 255}, band.w - 36.0f * s);
@@ -924,7 +977,7 @@ SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector
 
     l.row_h = S(44);
     l.rows_area = {S(56), S(148), S(844), S(396)};
-    l.visible = std::max(1, int(l.rows_area.h / l.row_h));
+    l.visible = std::max(1, int(std::floor(l.rows_area.h / l.row_h + 1e-3f)));
 
     l.val_w = S(300);
     l.val_x = l.rows_area.x + l.rows_area.w - l.val_w - S(6);
@@ -953,11 +1006,12 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
 
     const float s = l.s;
     const auto S = [&](float v) { return v * s; };
+    const int bdr = std::max(1, int(std::round(s)));
 
     DrawHeaderStrip(cv, "SYSTEM", "SETTINGS", s);
 
     // Main settings chamfered panel (left).
-    cv.DrawChamferPanel(l.main_panel.x, l.main_panel.y, l.main_panel.w, l.main_panel.h, S(16), kPanelBg, kLine, true);
+    cv.DrawChamferPanel(l.main_panel.x, l.main_panel.y, l.main_panel.w, l.main_panel.h, S(16), kPanelBg, kLine, true, s);
 
     DrawShoulderGlyph(cv, l.l1_btn, "L1", s);
     const int tab_px = std::max(9, int(std::round(S(13.5f))));
@@ -965,7 +1019,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         const RectF& tr = l.tab_rects[std::size_t(i)];
         const bool active = (i == st.tab);
         cv.DrawSlantBox(tr.x, tr.y, tr.w, tr.h, S(9), active ? kIce : Rgba{9, 32, 44, 110},
-                        active ? kIce : kLineDim, 1.1f);
+                        active ? kIce : kLineDim, std::max(1.0f, 1.1f * s));
         DrawTextCentered(cv, kOrbitron700, tab_px, S(1.2f), tabs[std::size_t(i)].tab->title, tr.x + S(4), tr.y,
                          tr.w - S(8), tr.h, active ? kDarkText : kMute);
     }
@@ -981,11 +1035,13 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         const bool waiting = (r == st.binding);
 
         if (selected) {
-            cv.FillRectGradH(int(l.rows_area.x), int(ry), int(l.rows_area.w), int(l.row_h) - 1, {63, 180, 255, 92},
+            cv.FillRectGradH(int(l.rows_area.x), int(ry), int(l.rows_area.w), int(l.row_h) - bdr, {63, 180, 255, 92},
                              {63, 180, 255, 10});
-            cv.FillRect(int(l.rows_area.x), int(ry) + 2, std::max(2, int(std::round(S(3)))), int(l.row_h) - 5, kIce);
+            const int bar_pad = std::max(2, int(std::round(S(2))));
+            cv.FillRect(int(l.rows_area.x), int(ry) + bar_pad, std::max(2, int(std::round(S(3)))),
+                        std::max(1, int(l.row_h) - bar_pad * 2 - bdr), kIce);
         }
-        cv.FillRect(int(l.rows_area.x), int(ry + l.row_h) - 1, int(l.rows_area.w), 1, {63, 180, 255, 34});
+        cv.FillRect(int(l.rows_area.x), int(ry + l.row_h) - bdr, int(l.rows_area.w), bdr, {63, 180, 255, 34});
 
         const std::string lbl = ToUpper(row.label);
         const float lbl_x = l.rows_area.x + S(14);
@@ -1015,14 +1071,15 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
             const float th = std::max(6.0f, S(11));
             const float ty = cy - th * 0.5f;
             cv.FillRect(int(l.slider_x0), int(ty), int(tw), int(th), kWell);
-            cv.StrokeRect(int(l.slider_x0), int(ty), int(tw), int(th), selected ? kIce : kLine, 1);
+            cv.StrokeRect(int(l.slider_x0), int(ty), int(tw), int(th), selected ? kIce : kLine, bdr);
 
             const int iv = std::atoi(cur_v.c_str());
             const float frac = std::clamp(float(iv - row.min_val) / float(std::max(1, row.max_val - row.min_val)),
                                           0.0f, 1.0f);
-            const int fill_w = int(std::round((tw - 4.0f) * frac));
+            const int spad = std::max(2, int(std::round(S(2))));
+            const int fill_w = int(std::round((tw - float(spad * 2)) * frac));
             if (fill_w > 0) {
-                cv.FillRect(int(l.slider_x0) + 2, int(ty) + 2, fill_w, std::max(1, int(th) - 4),
+                cv.FillRect(int(l.slider_x0) + spad, int(ty) + spad, fill_w, std::max(1, int(th) - spad * 2),
                             selected ? kIce : kCyan);
             }
             const std::string vtxt = DisplaySettingLabel(row, cur_v);
@@ -1053,12 +1110,12 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     const bool reset_sel = (st.sel == row_count);
     cv.DrawSlantBox(l.reset_btn.x, l.reset_btn.y, l.reset_btn.w, l.reset_btn.h, S(10),
                     reset_sel ? Rgba{63, 180, 255, 145} : Rgba{44, 159, 196, 78}, reset_sel ? kAmber : kLine,
-                    reset_sel ? 2.0f : 1.1f);
+                    std::max(1.0f, (reset_sel ? 2.0f : 1.1f) * s));
     DrawTextCentered(cv, kOrbitron700, std::max(9, int(std::round(S(13.5f)))), S(1.6f), "RESET TAB",
                      l.reset_btn.x, l.reset_btn.y, l.reset_btn.w, l.reset_btn.h, reset_sel ? kWhite : kText);
 
     // Right Spec / Preview chamfered panel.
-    cv.DrawChamferPanel(l.prev_panel.x, l.prev_panel.y, l.prev_panel.w, l.prev_panel.h, S(16), kPanelBg, kLine, true);
+    cv.DrawChamferPanel(l.prev_panel.x, l.prev_panel.y, l.prev_panel.w, l.prev_panel.h, S(16), kPanelBg, kLine, true, s);
     const CatalogRow* sel_row = (st.sel < row_count) ? cur_tab.rows[std::size_t(st.sel)] : nullptr;
 
     const float px0 = l.prev_panel.x + S(18);
@@ -1068,7 +1125,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     const std::string ptab_shown = TruncateText(kRajdhani700, ptab_px, S(2.0f), ptab_text, pw_inner - S(36));
     const float ptab_w = std::min(pw_inner, MeasureText(kRajdhani700, ptab_px, S(2.0f), ptab_shown) + S(40));
     cv.DrawRightSlantBox(px0, l.prev_panel.y + S(16), ptab_w, S(26), S(13), {44, 159, 196, 95}, {44, 159, 196, 70},
-                         kLine);
+                         kLine, std::max(1.0f, 1.1f * s));
     DrawTextCenteredV(cv, kRajdhani700, ptab_px, S(2.0f), ptab_shown, px0 + S(12), l.prev_panel.y + S(16), S(26),
                       kWhite);
 
@@ -1093,7 +1150,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         const int pv_lbl_px = std::max(9, int(std::round(S(12.5f))));
         const int pv_val_px = std::max(9, int(std::round(S(12.5f))));
         auto draw_pv = [&](float y, const char* k_lbl, const std::string& v_lbl, Rgba vc) {
-            cv.FillRect(int(px0), int(y), int(pw_inner), 1, {63, 180, 255, 42});
+            cv.FillRect(int(px0), int(y), int(pw_inner), bdr, {63, 180, 255, 42});
             DrawTextCenteredV(cv, kRajdhani600, pv_lbl_px, S(2.2f), k_lbl, px0, y + S(2), S(28), kMute);
             const std::string up = ToUpper(v_lbl);
             const std::string tr = TruncateText(kOrbitron700, pv_val_px, S(0.8f), up, pw_inner * 0.65f);
@@ -1103,7 +1160,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         const std::string now_str = (st.binding >= 0 && st.binding == st.sel) ? "PRESS A KEY" : cur_lbl;
         draw_pv(spec_y, "NOW", now_str, (st.binding >= 0 && st.binding == st.sel) ? kAmber : kWhite);
         draw_pv(spec_y + S(32), "DEFAULT", def_lbl, kText);
-        cv.FillRect(int(px0), int(spec_y + S(64)), int(pw_inner), 1, {63, 180, 255, 42});
+        cv.FillRect(int(px0), int(spec_y + S(64)), int(pw_inner), bdr, {63, 180, 255, 42});
 
         if (sel_row->kind == SettingKind::kKey) {
             DrawTextWrapped(cv, kRajdhani600, std::max(9, int(std::round(S(14)))), S(18),
