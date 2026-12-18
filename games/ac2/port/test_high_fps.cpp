@@ -43,6 +43,7 @@ constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
 constexpr u32 kGpAcCount = 0xFFFFB2B4u;
 constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
+constexpr u32 kGpParticleCount = 0xFFFFB354u;
 
 constexpr u32 kProjMatrixAddr = 0x002B5880u;
 constexpr u32 kViewMatrixAddr = 0x002B5A00u;
@@ -55,8 +56,15 @@ constexpr u32 kMsgHideFlagAddr = kGameStateBase + 0x135u;
 constexpr u32 kMessageShowFlagAddr = 0x003B8E83u;
 constexpr u32 kMessageBoxBase = 0x003E8C80u;
 
+constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcObjAddr = 0x002C2B00u;
 constexpr u32 kAcPart0Addr = 0x002CE400u;
+constexpr u32 kParticleListAddr = 0x003C1780u;
+constexpr u32 kParticle0Addr = 0x002D4D00u;
+constexpr u32 kParticle1Addr = 0x002D4E00u;
+constexpr u32 kParticle2Addr = 0x002D4F00u;
+constexpr u32 kBoosterMat0Addr = kAcArrayBase + 0x2470u;
+constexpr u32 kBoosterMat1Addr = kAcArrayBase + 0x24E0u;
 constexpr u32 kAcBoneBase = 0x00500000u;
 constexpr u32 kAcPartBoneBase = 0x00502000u;
 constexpr u32 kTerrainChainSentinel = 0x00601000u;
@@ -65,6 +73,7 @@ constexpr u32 kRaMissionVsync = 0x00108458u;
 constexpr u32 kRaMissionTerrainBuild = 0x00108494u;
 constexpr u32 kRaMissionSceneRender = 0x00108B04u;
 constexpr u32 kRaMissionMsgRender = 0x00108BA8u;
+constexpr u32 kRaLockReticleProject = 0x00159118u;
 
 ps2host::Memory g_mem;
 std::map<u32, ps2host::GuestFunction> g_overrides;
@@ -98,8 +107,47 @@ int g_msg_render_orig_calls = 0;
 int g_msg_box_override_calls = 0;
 int g_msg_text_override_calls = 0;
 
+// Captured state during F_0012B600 (SceneRender) for booster & lock-on tests.
+bool g_enable_booster_probe = false;
+float g_booster0_tx_at_render = -1.0f;
+float g_booster0_sx_at_render = -1.0f;
+float g_booster0_sz_at_render = -1.0f;
+float g_booster1_tx_at_render = -1.0f;
+float g_booster1_sz_at_render = -1.0f;
+float g_part2_rot_x_at_render = 0.0f;
+float g_part2_scale_x_at_render = 0.0f;
+
+bool g_enable_lockon_probe = false;
+float g_ac_struct_pos_x_at_render = -1.0f;
+float g_ac_pitch_at_render = 0.0f;
+float g_ac_yaw_at_render = 0.0f;
+float g_fcs_aim_yaw_at_render = 0.0f;
+float g_slot0_pos_x_at_render = -1.0f;
+u32 g_freeze_at_lock_reticle_draw = 99u;
+s32 g_lock_reticle_drawn_x = -1;
+s32 g_lock_reticle_drawn_y = -1;
+int g_lock_reticle_draw_calls = 0;
+
 void MockMsgBoxOverride(lifted::Context&) { ++g_msg_box_override_calls; }
 void MockMsgTextOverride(lifted::Context&) { ++g_msg_text_override_calls; }
+
+void WriteFloat(u32 addr, float v) {
+    u8* p = g_mem.Translate(addr, 4);
+    std::memcpy(p, &v, 4);
+}
+
+void WriteScaledMat4(u32 addr, float sx, float sy, float sz, float yaw, float tx, float ty, float tz) {
+    const float cy = std::cos(yaw);
+    const float syaw = std::sin(yaw);
+    float m[16] = {
+        cy * sx,  0.0f, -syaw * sx, 0.0f,
+        0.0f,     sy,    0.0f,      0.0f,
+        syaw * sz, 0.0f, cy * sz,   0.0f,
+        tx,       ty,    tz,        1.0f,
+    };
+    u8* p = g_mem.Translate(addr, 64);
+    std::memcpy(p, m, 64);
+}
 
 void WriteIdentityMat4(u32 addr, float tx, float ty, float tz) {
     float m[16] = {
@@ -122,6 +170,13 @@ float ReadFloat(u32 addr) {
     float f = 0.0f;
     std::memcpy(&f, g_mem.Translate(addr, 4), 4);
     return f;
+}
+
+float RowLen3(u32 mat_addr, int row) {
+    const float x = ReadFloat(mat_addr + u32(row * 16 + 0));
+    const float y = ReadFloat(mat_addr + u32(row * 16 + 4));
+    const float z = ReadFloat(mat_addr + u32(row * 16 + 8));
+    return std::sqrt(x * x + y * y + z * z);
 }
 
 void CopyMat4(u32 dst, u32 src) {
@@ -239,7 +294,72 @@ void F_0010E1B0(lifted::Context& c) {
 void F_001102F8(lifted::Context&) {}
 void F_00115078(lifted::Context&) {}
 void F_0012B5D0(lifted::Context&) {}
-void F_0012B600(lifted::Context&) { ++g_scene_render_calls; }
+void F_00159080(lifted::Context& c) {
+    // Mirrors F_00159080 for slot 0: projects slot+0x30 through 0x002B5D80,
+    // invokes HighFpsOnLockReticleProject (just as widescreen's Project3DOverride
+    // does), and applies internal smoothing only when gp+kGpFreezeCounter == 0.
+    ++g_lock_reticle_draw_calls;
+    const u32 gp = u32(c.r[28]);
+    const u32 slot = u32(c.r[4]);
+    const u32 freeze = u32(g_mem.Read(gp + kGpFreezeCounter, 4));
+    g_freeze_at_lock_reticle_draw = freeze;
+
+    float pos[4];
+    std::memcpy(pos, g_mem.Translate(slot + 0x30u, 16), 16);
+    float vp[16];
+    std::memcpy(vp, g_mem.Translate(kRenderViewProjAddr, 64), 64);
+    float clip[4];
+    for (int col = 0; col < 4; ++col) {
+        clip[col] = pos[0] * vp[col] + pos[1] * vp[4 + col] + pos[2] * vp[8 + col] + pos[3] * vp[12 + col];
+    }
+    const float q = 1.0f / clip[3];
+    const u32 scratch_out = 0x00602000u;
+    g_mem.Write(scratch_out + 0x0u, u32(s32(clip[0] * q * 16.0f)), 4);
+    g_mem.Write(scratch_out + 0x4u, u32(s32(clip[1] * q * 16.0f)), 4);
+    g_mem.Write(scratch_out + 0x8u, u32(s32(clip[2] * q * 16.0f)), 4);
+    ac2::HighFpsOnLockReticleProject(kRaLockReticleProject, slot + 0x30u, scratch_out);
+
+    s32 draw_x = s32(g_mem.Read(scratch_out + 0x0u, 4)) & ~0xF;
+    s32 draw_y = s32(g_mem.Read(scratch_out + 0x4u, 4)) & ~0xF;
+    if (freeze == 0u) {
+        auto step_smooth = [](s32 prev, s32 raw) -> s32 {
+            const s32 d = (raw - prev) >> 2;
+            return (d == 0) ? raw : s32(float(prev) + float(d));
+        };
+        draw_x = step_smooth(s32(g_mem.Read(slot + 0x70u, 4)), draw_x);
+        draw_y = step_smooth(s32(g_mem.Read(slot + 0x74u, 4)), draw_y);
+        g_mem.Write(slot + 0x70u, u32(draw_x), 4);
+        g_mem.Write(slot + 0x74u, u32(draw_y), 4);
+    }
+    g_lock_reticle_drawn_x = draw_x;
+    g_lock_reticle_drawn_y = draw_y;
+}
+void F_0012B600(lifted::Context& c) {
+    ++g_scene_render_calls;
+    if (g_enable_booster_probe) {
+        g_booster0_tx_at_render = ReadFloat(kBoosterMat0Addr + 0x30u);
+        g_booster0_sx_at_render = RowLen3(kBoosterMat0Addr, 0);
+        g_booster0_sz_at_render = RowLen3(kBoosterMat0Addr, 2);
+        g_booster1_tx_at_render = ReadFloat(kBoosterMat1Addr + 0x30u);
+        g_booster1_sz_at_render = RowLen3(kBoosterMat1Addr, 2);
+        g_part2_rot_x_at_render = ReadFloat(kParticle2Addr + 0x90u);
+        g_part2_scale_x_at_render = ReadFloat(kParticle2Addr + 0xA0u);
+    }
+    if (g_enable_lockon_probe) {
+        g_ac_struct_pos_x_at_render = ReadFloat(kAcArrayBase + 0x50u);
+        g_ac_pitch_at_render = ReadFloat(kAcArrayBase + 0x30u);
+        g_ac_yaw_at_render = ReadFloat(kAcArrayBase + 0x64u);
+        g_fcs_aim_yaw_at_render = ReadFloat(kAcArrayBase + 0x108u);
+        g_slot0_pos_x_at_render = ReadFloat(kAcArrayBase + 0x130u + 0x30u);
+        lifted::Context lc = c;
+        lc.r[4] = kAcArrayBase + 0x130u;
+        lc.r[5] = 1u;
+        lc.r[6] = 0u;
+        if (!ac2::HighFpsOnLockReticleMain(lc)) {
+            F_00159080(lc);
+        }
+    }
+}
 void F_0012CA78(lifted::Context& c) {
     // Mirrors the real F_0012CA78: copies bone+0x40 -> bone+0x00 for ACs and
     // AC parts, then publishes the VIF1 DMA chain head at gp + 0xFFFFB27C.
@@ -445,6 +565,216 @@ void TestAcAndPartBonesInterpolatedBeforeVif1Kick() {
     g_overrides.at(0x0010A8B8u)(leave_ctx);
 }
 
+void TestBoosterFlameMatrixInterpolatedAndRestored() {
+    g_enable_booster_probe = true;
+    g_enable_lockon_probe = false;
+
+    auto setup_boosters = [](float cam_tx, float ac_x, float sx0, float sz0, float yaw0, float sz1, float rot2,
+                             float scale2) {
+        SetupAcAndCamera(cam_tx, ac_x, ac_x);
+
+        // 3 active entries in kParticleListAddr (0x003C1780):
+        //   0: AC main booster flame (flags=0x81, mat_ptr=kBoosterMat0Addr)
+        //   1: AC booster flame igniting from zero scale (flags=0x81, mat_ptr=kBoosterMat1Addr)
+        //   2: Non-0x80 rotating/scaling particle (flags=0x01)
+        g_mem.Write(kGpBase + kGpParticleCount, 3u, 4);
+        g_mem.Write(kParticleListAddr + 0x0u, kParticle0Addr, 4);
+        g_mem.Write(kParticleListAddr + 0x4u, kParticle1Addr, 4);
+        g_mem.Write(kParticleListAddr + 0x8u, kParticle2Addr, 4);
+
+        g_mem.Write(kParticle0Addr + 0x00u, 10u, 2);
+        g_mem.Write(kParticle0Addr + 0x0Cu, 0x81u, 1);
+        g_mem.Write(kParticle0Addr + 0x20u, kBoosterMat0Addr, 4);
+        WriteScaledMat4(kBoosterMat0Addr, sx0, 2.0f, sz0, yaw0, ac_x, 1.0f, 0.0f);
+
+        g_mem.Write(kParticle1Addr + 0x00u, 11u, 2);
+        g_mem.Write(kParticle1Addr + 0x0Cu, 0x81u, 1);
+        g_mem.Write(kParticle1Addr + 0x20u, kBoosterMat1Addr, 4);
+        WriteScaledMat4(kBoosterMat1Addr, sz1 > 0.0f ? 1.0f : 0.0f, sz1 > 0.0f ? 1.0f : 0.0f, sz1, 0.0f, ac_x, 0.5f,
+                        0.0f);
+
+        g_mem.Write(kParticle2Addr + 0x00u, 12u, 2);
+        g_mem.Write(kParticle2Addr + 0x0Cu, 0x01u, 1);
+        WriteVec3(kParticle2Addr + 0x80u, ac_x, 0.0f, 0.0f);
+        WriteVec3(kParticle2Addr + 0x90u, rot2, 0.0f, 0.0f);
+        WriteVec3(kParticle2Addr + 0xA0u, scale2, 1.0f, 1.0f);
+    };
+
+    auto run_step = [&](bool step, float t, float cam_tx, float ac_x, float sx0, float sz0, float yaw0, float sz1,
+                        float rot2, float scale2) {
+        g_high_fps_active = true;
+        g_next_steps = step ? 1 : 0;
+        g_picture_time = t;
+        {
+            auto c = MakeCtx(kRaMissionVsync);
+            g_overrides.at(0x0010A8B8u)(c);
+        }
+        CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        {
+            auto c = MakeCtx(kRaMissionTerrainBuild);
+            g_overrides.at(0x0012CA78u)(c);
+        }
+        if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
+            setup_boosters(cam_tx, ac_x, sx0, sz0, yaw0, sz1, rot2, scale2);
+        }
+        {
+            auto c = MakeCtx(kRaMissionSceneRender);
+            c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
+            g_overrides.at(0x0012B600u)(c);
+        }
+    };
+
+    // Step 1: booster0 active at x=10 (scale x=1, z=4), booster1 off (scale 0) at x=10, particle2 rot=3.0 rad.
+    setup_boosters(0.0f, 0.0f, 1.0f, 4.0f, 0.0f, 0.0f, 3.0f, 1.0f);
+    run_step(true, 1.0f, -10.0f, 10.0f, 1.0f, 4.0f, 0.0f, 0.0f, 3.0f, 1.0f);
+
+    // Step 2 (t=0.25): AC moves to x=12, booster0 scales to (2, 8) and turns 0.4 rad,
+    // booster1 ignites from 0 -> 4, particle2 wraps from +3.0 -> -3.0 (+0.283 rad across pi).
+    run_step(true, 0.25f, -12.0f, 12.0f, 2.0f, 8.0f, 0.4f, 4.0f, -3.0f, 5.0f);
+    CheckNear(g_booster0_tx_at_render, 10.5f, 1e-3f, "step 2 booster0 translation interpolated (t=0.25)");
+    CheckNear(g_booster0_sx_at_render, 1.25f, 1e-3f, "step 2 booster0 X scale interpolated (t=0.25)");
+    CheckNear(g_booster0_sz_at_render, 5.0f, 1e-3f, "step 2 booster0 Z scale interpolated (t=0.25)");
+    CheckNear(g_booster1_tx_at_render, 10.5f, 1e-3f, "step 2 igniting booster1 translation interpolated (t=0.25)");
+    CheckNear(g_booster1_sz_at_render, 1.0f, 1e-3f, "step 2 igniting booster1 Z scale interpolated from 0 (t=0.25)");
+    CheckNear(g_part2_scale_x_at_render, 2.0f, 1e-3f, "step 2 particle2 scale interpolated (t=0.25)");
+    Check(g_part2_rot_x_at_render > 3.0f && g_part2_rot_x_at_render < 3.15f,
+          "step 2 particle2 angle wraps shortest path across pi");
+    // Canonical RAM must be restored right after SceneRender.
+    CheckNear(ReadFloat(kBoosterMat0Addr + 0x30u), 12.0f, 1e-3f, "step 2 restores canonical booster0 tx");
+    CheckNear(RowLen3(kBoosterMat0Addr, 2), 8.0f, 1e-3f, "step 2 restores canonical booster0 sz");
+    CheckNear(ReadFloat(kParticle2Addr + 0xA0u), 5.0f, 1e-3f, "step 2 restores canonical particle2 scale");
+
+    // Frame 3 (non-step, t=0.75): smoothly continues to 75% between step 1 and step 2.
+    run_step(false, 0.75f, -999.0f, 999.0f, 99.0f, 99.0f, 0.0f, 99.0f, 0.0f, 99.0f);
+    CheckNear(g_booster0_tx_at_render, 11.5f, 1e-3f, "non-step booster0 translation interpolated (t=0.75)");
+    CheckNear(g_booster0_sx_at_render, 1.75f, 1e-3f, "non-step booster0 X scale interpolated (t=0.75)");
+    CheckNear(g_booster0_sz_at_render, 7.0f, 1e-3f, "non-step booster0 Z scale interpolated (t=0.75)");
+    CheckNear(g_booster1_tx_at_render, 11.5f, 1e-3f, "non-step igniting booster1 translation interpolated (t=0.75)");
+    CheckNear(g_booster1_sz_at_render, 3.0f, 1e-3f, "non-step igniting booster1 Z scale interpolated (t=0.75)");
+    CheckNear(ReadFloat(kBoosterMat0Addr + 0x30u), 12.0f, 1e-3f, "non-step restores canonical booster0 tx");
+
+    g_enable_booster_probe = false;
+    g_mem.Write(kGpBase + kGpParticleCount, 0u, 4);
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(0x0010A8B8u)(leave_ctx);
+}
+
+void TestLockOnBoxAndReticleSmoothAtHighFps() {
+    g_enable_booster_probe = false;
+    g_enable_lockon_probe = true;
+    g_lock_reticle_draw_calls = 0;
+
+    // Viewport-like projection: sx = (x + 2048) * 16, sy = (y + 2048) * 16, sz = (z + 100) * 16, w = 1.
+    auto setup_lockon_step = [](float cam_tx, float ac_x, float pitch, float yaw, float aim_yaw, float target_x,
+                                bool init_smooth) {
+        WriteIdentityMat4(kProjMatrixAddr, 2048.0f, 2048.0f, 100.0f);
+        WriteIdentityMat4(kViewMatrixAddr, cam_tx, 0.0f, 0.0f);
+        WriteIdentityMat4(kInvViewRotAddr, 0.0f, 0.0f, 0.0f);
+        WriteIdentityMat4(kViewProjMatrixAddr, cam_tx + 2048.0f, 2048.0f, 100.0f);
+
+        g_mem.Write(kGpBase + kGpAcCount, 1u, 4);
+        g_mem.Write(kGpBase + kGpActivePlayer, 0u, 4);
+        g_mem.Write(kGpBase + kGpMapHeaderPtr, 0u, 4);
+        g_mem.Write(kGpBase + kGpParticleCount, 0u, 4);
+
+        WriteVec3(kAcArrayBase + 0x50u, ac_x, 0.0f, 0.0f);
+        WriteFloat(kAcArrayBase + 0x30u, pitch);
+        WriteFloat(kAcArrayBase + 0x64u, yaw);
+        WriteFloat(kAcArrayBase + 0x108u, aim_yaw);
+        WriteFloat(kAcArrayBase + 0x10Cu, 0.0f);
+        WriteFloat(kAcArrayBase + 0x110u, yaw);
+        WriteFloat(kAcArrayBase + 0x114u, pitch);
+        WriteVec3(kAcArrayBase + 0x120u, ac_x, 2.0f, 0.0f);
+
+        const u32 slot0 = kAcArrayBase + 0x130u;
+        g_mem.Write(slot0 + 0x00u, 0x00324D80u, 4);  // active target pointer
+        g_mem.Write(slot0 + 0x0Eu, 0x000Eu, 2);      // visible lock flags
+        WriteVec3(slot0 + 0x30u, target_x, 0.0f, 0.0f);
+        WriteFloat(slot0 + 0x3Cu, 1.0f);
+        WriteFloat(slot0 + 0x40u, 0.0f);
+        WriteFloat(slot0 + 0x44u, 0.0f);
+        if (init_smooth) {
+            // Fresh lock starts at screen center (0x8000 = 2048 * 16).
+            g_mem.Write(slot0 + 0x70u, 0x8000u, 4);
+            g_mem.Write(slot0 + 0x74u, 0x8000u, 4);
+        }
+    };
+
+    auto run_lock_frame = [&](bool step, float t, float cam_tx, float ac_x, float pitch, float yaw, float aim_yaw,
+                              float target_x, bool init_smooth) {
+        g_high_fps_active = true;
+        g_next_steps = step ? 1 : 0;
+        g_picture_time = t;
+        {
+            auto c = MakeCtx(kRaMissionVsync);
+            g_overrides.at(0x0010A8B8u)(c);
+        }
+        CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        {
+            auto c = MakeCtx(kRaMissionTerrainBuild);
+            g_overrides.at(0x0012CA78u)(c);
+        }
+        if (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) {
+            setup_lockon_step(cam_tx, ac_x, pitch, yaw, aim_yaw, target_x, init_smooth);
+        }
+        {
+            auto c = MakeCtx(kRaMissionSceneRender);
+            c.r[4] = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u) ? 1u : 0u;
+            g_overrides.at(0x0012B600u)(c);
+        }
+    };
+
+    const u32 slot0 = kAcArrayBase + 0x130u;
+
+    // Step 1 (first lock): target at world x=80 -> canonical screen X = (2048 + 80) * 16 = 0x8500.
+    // Starting from 0x8000, canonical 60 Hz step moves 1/4 of 0x500 = +0x140 -> 0x8140.
+    setup_lockon_step(0.0f, 10.0f, 0.2f, 3.0f, 3.0f, 80.0f, true);
+    run_lock_frame(true, 1.0f, 0.0f, 10.0f, 0.2f, 3.0f, 3.0f, 80.0f, true);
+    Check(g_freeze_at_lock_reticle_draw == 1u, "step 1 holds freeze=1 inside F_00159080");
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8140, "step 1 advances canonical slot+0x70 to 0x8140");
+    Check(g_lock_reticle_drawn_x == 0x8140, "step 1 draws reticle at canonical 0x8140 (t=1.0)");
+
+    // Step 2 (t=0.25): AC moves 10 -> 12, pitch 0.2 -> 0.6, yaw wraps +3.0 -> -3.0 (+0.283 rad across pi),
+    // target moves x=80 -> x=84 -> canonical screen X = 0x8540.
+    // Canonical 60 Hz smooth: 0x8140 + ((0x8540 - 0x8140) >> 2) = 0x8140 + 0x100 = 0x8240!
+    // At t=0.25, drawn X should be lerp(0x8140, 0x8240, 0.25) = 0x8180!
+    run_lock_frame(true, 0.25f, -2.0f, 12.0f, 0.6f, -3.0f, -3.0f, 86.0f, false);
+    CheckNear(g_ac_struct_pos_x_at_render, 10.5f, 1e-3f, "step 2 interpolates AC pos+0x50 for FCS box (t=0.25)");
+    CheckNear(g_ac_pitch_at_render, 0.3f, 1e-3f, "step 2 interpolates AC pitch+0x30 for FCS box (t=0.25)");
+    Check(g_ac_yaw_at_render > 3.0f && g_ac_yaw_at_render < 3.15f,
+          "step 2 interpolates AC yaw+0x64 across pi seam for FCS box");
+    Check(g_fcs_aim_yaw_at_render > 3.0f && g_fcs_aim_yaw_at_render < 3.15f,
+          "step 2 interpolates FCS aim yaw+0x108 across pi seam");
+    CheckNear(g_slot0_pos_x_at_render, 81.5f, 1e-3f, "step 2 interpolates lock slot+0x30 target pos (t=0.25)");
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240,
+          "step 2 advances canonical slot+0x70 on canonical projection (0x8240)");
+    Check(g_lock_reticle_drawn_x == 0x8180, "step 2 draws reticle smoothly at 0x8180 (t=0.25)");
+    // Canonical AC & lock slot fields restored after SceneRender.
+    CheckNear(ReadFloat(kAcArrayBase + 0x50u), 12.0f, 1e-3f, "step 2 restores canonical AC pos+0x50");
+    CheckNear(ReadFloat(kAcArrayBase + 0x64u), -3.0f, 1e-3f, "step 2 restores canonical AC yaw+0x64");
+    CheckNear(ReadFloat(slot0 + 0x30u), 86.0f, 1e-3f, "step 2 restores canonical slot0 pos+0x30");
+
+    // Non-step frame 3 (t=0.50): MUST NOT snap to raw 0x8540 and MUST NOT mutate canonical slot+0x70!
+    // Drawn X should be lerp(0x8140, 0x8240, 0.50) = 0x81C0!
+    run_lock_frame(false, 0.50f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false);
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "non-step frame preserves canonical slot+0x70 (0x8240)");
+    Check(g_lock_reticle_drawn_x == 0x81C0, "non-step frame draws reticle smoothly at 0x81C0 (t=0.50), no raw snap");
+
+    // Non-step frame 4 (t=0.75): drawn X should be lerp(0x8140, 0x8240, 0.75) = 0x8200!
+    run_lock_frame(false, 0.75f, -999.0f, 999.0f, 0.0f, 0.0f, 0.0f, 999.0f, false);
+    Check(s32(g_mem.Read(slot0 + 0x70u, 4)) == 0x8240, "second non-step frame preserves canonical slot+0x70");
+    Check(g_lock_reticle_drawn_x == 0x8200, "second non-step frame draws reticle smoothly at 0x8200 (t=0.75)");
+    Check(g_lock_reticle_drawn_y == 0x8000, "lock reticle drawn Y stays centered at 0x8000");
+    Check(g_lock_reticle_draw_calls == 4, "lock reticle drew once per rendered frame (4 calls)");
+    CheckNear(g_ac_struct_pos_x_at_render, 11.5f, 1e-3f, "non-step interpolates AC pos+0x50 (t=0.75)");
+    CheckNear(g_ac_pitch_at_render, 0.5f, 1e-3f, "non-step interpolates AC pitch+0x30 (t=0.75)");
+    CheckNear(ReadFloat(kAcArrayBase + 0x50u), 12.0f, 1e-3f, "non-step restores canonical AC pos+0x50");
+
+    g_enable_lockon_probe = false;
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(0x0010A8B8u)(leave_ctx);
+}
+
 }  // namespace
 
 int main() {
@@ -453,6 +783,8 @@ int main() {
 
     TestSubtitleDispatchesThroughOverrides();
     TestAcAndPartBonesInterpolatedBeforeVif1Kick();
+    TestBoosterFlameMatrixInterpolatedAndRestored();
+    TestLockOnBoxAndReticleSmoothAtHighFps();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);

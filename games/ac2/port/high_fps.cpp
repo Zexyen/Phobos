@@ -16,9 +16,14 @@
  *     canonical simulation state.
  *   - Immediately before 3D rendering, the camera (0x002B5A00 View,
  *     0x002B5A80 InvViewRot, 0x002B5C00 / 0x002B5D80 ViewProj = View * Proj),
- *     ACs, AC weapon/arm parts, dynamic scene objects, enemies, bone
- *     hierarchies, and active particles/projectiles are interpolated between
- *     the last two simulation steps at ps2host::HighFpsPictureTime().
+ *     ACs, AC weapon/arm parts, AC FCS/lock-on transforms & target slots,
+ *     dynamic scene objects, enemies, bone hierarchies, booster/attached
+ *     effect matrices (*(entry+0x20) for flags & 0xC0), and active
+ *     particles/projectiles (+0x80/+0x60/+0x90/+0xA0) are interpolated between
+ *     the last two simulation steps at ps2host::HighFpsPictureTime(). Lock-on
+ *     reticle smoothing (F_00159080 slot+0x70/+0x74) advances once per 60 Hz
+ *     step on canonical projections and interpolates smoothly across both step
+ *     and non-step frames without snapping to unsmoothed coordinates.
  *   - Immediately after SceneRender finishes (after all VIF1 DMAs complete),
  *     all interpolated RAM is restored before per-mission hooks (F_0015B198)
  *     and the mission event script VM (F_001A82A0) run.
@@ -50,6 +55,7 @@ extern void F_00115078(lifted::Context& c);
 extern void F_0012B5D0(lifted::Context& c);
 extern void F_0012B600(lifted::Context& c);
 extern void F_0012CA78(lifted::Context& c);
+extern void F_00159080(lifted::Context& c);
 extern void F_00199AF8(lifted::Context& c);
 extern void F_00281BA0(lifted::Context& c);
 
@@ -71,6 +77,17 @@ constexpr u32 kRenderViewProjAddr = 0x002B5D80u;
 
 constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcStructStride = 0x38E0u;
+constexpr u32 kAcPitchOffset = 0x30u;
+constexpr u32 kAcPosOffset = 0x50u;
+constexpr u32 kAcYawOffset = 0x64u;
+constexpr u32 kAcFcsAimYawOffset = 0x108u;
+constexpr u32 kAcFcsAimPitchOffset = 0x10Cu;
+constexpr u32 kAcFcsBaseYawOffset = 0x110u;
+constexpr u32 kAcFcsBasePitchOffset = 0x114u;
+constexpr u32 kAcFcsOriginOffset = 0x120u;
+constexpr u32 kAcLockSlotBaseOffset = 0x130u;
+constexpr u32 kAcLockSlotStride = 0x80u;
+constexpr u32 kAcLockSlotCount = 12u;
 constexpr u32 kAcObjTableAddr = 0x002C2B00u;
 constexpr u32 kAcPartTableAddr = 0x002CE400u;
 constexpr u32 kObjStride = 0x180u;
@@ -96,9 +113,10 @@ constexpr u32 kGpEnemyObjsPtr = 0xFFFFB2C8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
 
-// Call sites inside F_00108338.
+// Call sites inside F_00108338 and F_00159080.
 constexpr u32 kRaMissionPadEdge = 0x001084E8u;
 constexpr u32 kRaMissionDynObjBuild = 0x00108ADCu;
+constexpr u32 kRaLockReticleProject = 0x00159118u;
 
 // Function addresses owned directly by high_fps.cpp or dispatched via lifted::Call.
 constexpr u32 kAddrPadEdge = 0x00101F10u;
@@ -109,8 +127,12 @@ constexpr u32 kAddrGsSyncV = 0x00281BA0u;
 
 constexpr u32 kRamMin = 0x00100000u;
 constexpr u32 kRamMax = 0x01F80000u;
+constexpr float kPi = 3.14159265358979323846f;
+constexpr float kTwoPi = 6.28318530717958647692f;
 constexpr float kObjectCutDist = 50.0f;
 constexpr float kParticleCutDist = 40.0f;
+constexpr float kAngleCutRad = 1.5707963f;  // 90 deg/step cut threshold
+constexpr float kScaleCutDelta = 100.0f;
 
 struct Mat4 {
     float m[16];
@@ -120,11 +142,41 @@ struct Vec3 {
     float v[3];
 };
 
+struct ScalarSample {
+    float val = 0.0f;
+    bool wrap = false;
+};
+
 struct ParticleSample {
     u16 id = 0;
+    u8 flags = 0;
     Vec3 pos80{};
     Vec3 pos60{};
+    Vec3 rot90{};
+    Vec3 scaleA0{};
+    bool has80 = false;
     bool has60 = false;
+    bool has90 = false;
+    bool hasA0 = false;
+};
+
+struct LockSlotSample {
+    u32 target = 0;
+    float pos30[4]{};
+    float ang40 = 0.0f;
+    float ang44 = 0.0f;
+    bool has30 = false;
+    bool has40 = false;
+    bool has44 = false;
+};
+
+struct LockReticleSmooth {
+    u32 target = 0;
+    s32 prev_x = 0;
+    s32 prev_y = 0;
+    s32 curr_x = 0;
+    s32 curr_y = 0;
+    bool valid = false;
 };
 
 struct PlacedMat4 {
@@ -137,6 +189,12 @@ struct PlacedVec3 {
     u32 addr;
     Vec3 was;
     Vec3 placed;
+};
+
+struct PlacedFloat {
+    u32 addr;
+    float was;
+    float placed;
 };
 
 // Frame/mission state.
@@ -178,14 +236,27 @@ Mat4 g_cam_put_inv{};
 Mat4 g_cam_put_vp{};
 Mat4 g_cam_put_rvp{};
 
-// Object, bone, and particle snapshots across the last two simulation steps.
+// Object, bone, booster/effect matrix, FCS/lock-on, and particle snapshots
+// across the last two simulation steps.
 std::unordered_map<u32, Mat4> g_mat_prev, g_mat_curr;
+std::unordered_map<u32, Mat4> g_scaled_mat_prev, g_scaled_mat_curr;
 std::unordered_map<u32, Vec3> g_pos_prev, g_pos_curr;
+std::unordered_map<u32, ScalarSample> g_scalar_prev, g_scalar_curr;
 std::unordered_map<u32, ParticleSample> g_part_prev, g_part_curr;
+std::unordered_map<u32, LockSlotSample> g_lock_slot_prev, g_lock_slot_curr;
+std::unordered_map<u32, LockReticleSmooth> g_lock_reticle_smooth;
+
+// Per-picture lock-on reticle smoothing coordination (F_00159080 / F_00123CC8).
+bool g_picture_ran_step = false;
+float g_picture_t = 1.0f;
+u32 g_lock_reticle_stepped_bases[4]{};
+u32 g_lock_reticle_stepped_count = 0;
+bool g_in_lock_reticle_main = false;
 
 // Placed entity backup for PutBackScene().
 std::vector<PlacedMat4> g_placed_mats;
 std::vector<PlacedVec3> g_placed_vecs;
+std::vector<PlacedFloat> g_placed_floats;
 
 float Dot3(const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
@@ -220,6 +291,52 @@ bool ValidVec3(const Vec3& v) {
     return true;
 }
 
+bool ValidAngle(float a) { return std::isfinite(a) && std::fabs(a) <= 1e4f; }
+
+float WrapAnglePi(float a) {
+    if (!std::isfinite(a)) return 0.0f;
+    while (a > kPi) a -= kTwoPi;
+    while (a <= -kPi) a += kTwoPi;
+    return a;
+}
+
+float AngleDelta(float a, float b) { return WrapAnglePi(b - a); }
+
+// True for affine rigid or non-uniformly scaled orthogonal 4x4 matrices
+// (including zero-scaled booster flames when off/ramping via F_0014B580).
+bool ScaledOrRigidMat4(const float* m) {
+    for (int k = 0; k < 16; ++k) {
+        if (!std::isfinite(m[k])) return false;
+    }
+    if (std::fabs(m[3]) > 1e-3f || std::fabs(m[7]) > 1e-3f || std::fabs(m[11]) > 1e-3f ||
+        std::fabs(m[15] - 1.0f) > 1e-3f) {
+        return false;
+    }
+    for (int k = 12; k < 15; ++k) {
+        if (std::fabs(m[k]) > 1e6f) return false;
+    }
+    float lens[3];
+    float unit[3][3];
+    for (int r = 0; r < 3; ++r) {
+        const float l2 = Dot3(m + 4 * r, m + 4 * r);
+        if (!std::isfinite(l2) || l2 > 1e8f) return false;
+        lens[r] = std::sqrt(l2);
+        if (lens[r] > 1e-3f) {
+            unit[r][0] = m[4 * r + 0] / lens[r];
+            unit[r][1] = m[4 * r + 1] / lens[r];
+            unit[r][2] = m[4 * r + 2] / lens[r];
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        if (lens[i] <= 1e-3f) continue;
+        for (int j = i + 1; j < 3; ++j) {
+            if (lens[j] <= 1e-3f) continue;
+            if (std::fabs(Dot3(unit[i], unit[j])) >= 0.05f) return false;
+        }
+    }
+    return true;
+}
+
 bool ReadMat4(u32 addr, Mat4& out) {
     const u8* p = generated::RamPointer(addr, 64);
     if (!p) return false;
@@ -235,6 +352,20 @@ bool ReadVec3(u32 addr, Vec3& out) {
     const u8* p = generated::RamPointer(addr, 12);
     if (!p) return false;
     std::memcpy(out.v, p, 12);
+    return true;
+}
+
+bool ReadVec4(u32 addr, float out[4]) {
+    const u8* p = generated::RamPointer(addr, 16);
+    if (!p) return false;
+    std::memcpy(out, p, 16);
+    return true;
+}
+
+bool ReadFloat(u32 addr, float& out) {
+    const u8* p = generated::RamPointer(addr, 4);
+    if (!p) return false;
+    std::memcpy(&out, p, 4);
     return true;
 }
 
@@ -281,6 +412,90 @@ Mat4 BlendRigidMat4(const Mat4& a, const Mat4& b, float t) {
     return out;
 }
 
+// Interpolate scaled or rigid 4x4 matrices (such as AC booster flame matrices
+// written by F_0014B580): orthonormal rotation blend + linear axis-scale and
+// translation blend, including clean ignition/shutdown transitions from/to 0.
+Mat4 BlendScaledMat4(const Mat4& a, const Mat4& b, float t) {
+    Mat4 out{};
+    out.m[15] = 1.0f;
+    for (int k = 0; k < 3; ++k) {
+        out.m[12 + k] = a.m[12 + k] + t * (b.m[12 + k] - a.m[12 + k]);
+    }
+
+    float la[3], lb[3];
+    bool a_ok = true, b_ok = true;
+    for (int r = 0; r < 3; ++r) {
+        la[r] = std::sqrt(Dot3(a.m + 4 * r, a.m + 4 * r));
+        lb[r] = std::sqrt(Dot3(b.m + 4 * r, b.m + 4 * r));
+        if (la[r] <= 1e-4f) a_ok = false;
+        if (lb[r] <= 1e-4f) b_ok = false;
+    }
+
+    if (a_ok && b_ok) {
+        Mat4 ra = a, rb = b;
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) {
+                ra.m[4 * r + k] /= la[r];
+                rb.m[4 * r + k] /= lb[r];
+            }
+        }
+        const Mat4 r_blend = BlendRigidMat4(ra, rb, t);
+        for (int r = 0; r < 3; ++r) {
+            const float sr = la[r] + t * (lb[r] - la[r]);
+            for (int k = 0; k < 3; ++k) out.m[4 * r + k] = r_blend.m[4 * r + k] * sr;
+        }
+    } else if (b_ok) {
+        for (int r = 0; r < 3; ++r) {
+            const float sr = la[r] + t * (lb[r] - la[r]);
+            const float factor = sr / lb[r];
+            for (int k = 0; k < 3; ++k) out.m[4 * r + k] = b.m[4 * r + k] * factor;
+        }
+    } else if (a_ok) {
+        for (int r = 0; r < 3; ++r) {
+            const float sr = la[r] + t * (lb[r] - la[r]);
+            const float factor = sr / la[r];
+            for (int k = 0; k < 3; ++k) out.m[4 * r + k] = a.m[4 * r + k] * factor;
+        }
+    } else {
+        for (int r = 0; r < 3; ++r) {
+            for (int k = 0; k < 3; ++k) {
+                out.m[4 * r + k] = a.m[4 * r + k] + t * (b.m[4 * r + k] - a.m[4 * r + k]);
+            }
+        }
+    }
+    return out;
+}
+
+// Match F_00123CC8 -> F_002764B0 (world vec4 * ViewProj -> 28.4 GS fixed-point)
+// and F_00159080's screen-bounds check (0x00159118..0x00159158).
+bool ProjectWorldToGs(const Mat4& vp, const float pos[4], s32& out_x, s32& out_y, s32& out_z) {
+    float clip[4];
+    for (int col = 0; col < 4; ++col) {
+        clip[col] = pos[0] * vp.m[0 * 4 + col] + pos[1] * vp.m[1 * 4 + col] + pos[2] * vp.m[2 * 4 + col] +
+                    pos[3] * vp.m[3 * 4 + col];
+    }
+    if (!std::isfinite(clip[3]) || std::fabs(clip[3]) < 1e-12f) return false;
+    const float q = 1.0f / clip[3];
+    const float sx_f = clip[0] * q * 16.0f;
+    const float sy_f = clip[1] * q * 16.0f;
+    const float sz_f = clip[2] * q * 16.0f;
+    if (!std::isfinite(sx_f) || !std::isfinite(sy_f) || !std::isfinite(sz_f)) return false;
+    if (sx_f < -2147483520.0f || sx_f > 2147483520.0f || sy_f < -2147483520.0f || sy_f > 2147483520.0f ||
+        sz_f < -2147483520.0f || sz_f > 2147483520.0f) {
+        return false;
+    }
+    out_x = s32(sx_f);
+    out_y = s32(sy_f);
+    out_z = s32(sz_f);
+    return (u32(out_x) <= 0xFFF0u) && (out_y >= 0 && out_y <= 0xFFF0) && (out_z >= 0);
+}
+
+s32 StepAc2ReticleSmooth(s32 prev, s32 raw) {
+    const s32 delta = (raw - prev) >> 2;
+    if (delta == 0) return raw;
+    return s32(float(prev) + float(delta));
+}
+
 // Row-vector 4x4 matrix multiply: out = a * b (matches AC2's VP = V @ P).
 Mat4 MulMat4(const Mat4& a, const Mat4& b) {
     Mat4 out{};
@@ -307,10 +522,21 @@ void ResetSnapshots() {
     g_cam_cut = false;
     g_mat_prev.clear();
     g_mat_curr.clear();
+    g_scaled_mat_prev.clear();
+    g_scaled_mat_curr.clear();
     g_pos_prev.clear();
     g_pos_curr.clear();
+    g_scalar_prev.clear();
+    g_scalar_curr.clear();
     g_part_prev.clear();
     g_part_curr.clear();
+    g_lock_slot_prev.clear();
+    g_lock_slot_curr.clear();
+    g_lock_reticle_smooth.clear();
+    g_picture_ran_step = false;
+    g_picture_t = 1.0f;
+    g_lock_reticle_stepped_count = 0;
+    g_in_lock_reticle_main = false;
 }
 
 void PutBackScene() {
@@ -338,6 +564,12 @@ void PutBackScene() {
         }
     }
     g_placed_vecs.clear();
+    for (const PlacedFloat& pf : g_placed_floats) {
+        if (u8* p = generated::RamPointer(pf.addr, 4)) {
+            if (std::memcmp(p, &pf.placed, 4) == 0) std::memcpy(p, &pf.was, 4);
+        }
+    }
+    g_placed_floats.clear();
 }
 
 void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
@@ -419,14 +651,62 @@ void TakeDownScene(u32 gp) {
     // 2. ACs, AC weapon/arm parts, dynamic scene objects, enemies, and bones.
     g_mat_prev.swap(g_mat_curr);
     g_mat_curr.clear();
+    g_scaled_mat_prev.swap(g_scaled_mat_curr);
+    g_scaled_mat_curr.clear();
     g_pos_prev.swap(g_pos_curr);
     g_pos_curr.clear();
+    g_scalar_prev.swap(g_scalar_curr);
+    g_scalar_curr.clear();
+    g_lock_slot_prev.swap(g_lock_slot_curr);
+    g_lock_slot_curr.clear();
 
     const s32 ac_count = s32(mem.Read(gp + kGpAcCount, 4));
     if (ac_count > 0) {
         CaptureObjectArray(mem, kAcObjTableAddr, u32(std::min(ac_count, 8)));
         // 6 AC part tables x 2 ACs (0x002CE400..0x002CF5FF); 0x002CF600+ is AC shadows.
         CaptureObjectArray(mem, kAcPartTableAddr, 12u);
+
+        // AC struct transforms & FCS lock-on state read by F_00158F50
+        // (F_00159788 FCS box, F_001595D0 aim diamond, F_00159080 lock reticles).
+        // 0x002BB8F0 holds up to 2 AC structs (stride 0x38E0, ending at 0x002C2AB0).
+        const u32 n_ac = u32(std::min(ac_count, 2));
+        auto capture_angle = [](u32 addr, bool wrap) {
+            float v = 0.0f;
+            if (ReadFloat(addr, v) && ValidAngle(v)) {
+                g_scalar_curr.emplace(addr, ScalarSample{v, wrap});
+            }
+        };
+        for (u32 p = 0; p < n_ac; ++p) {
+            const u32 ac = kAcArrayBase + p * kAcStructStride;
+            Vec3 pos{};
+            if (ReadVec3(ac + kAcPosOffset, pos) && ValidVec3(pos)) {
+                g_pos_curr.emplace(ac + kAcPosOffset, pos);
+            }
+            if (ReadVec3(ac + kAcFcsOriginOffset, pos) && ValidVec3(pos)) {
+                g_pos_curr.emplace(ac + kAcFcsOriginOffset, pos);
+            }
+            capture_angle(ac + kAcPitchOffset, false);
+            capture_angle(ac + kAcYawOffset, true);
+            capture_angle(ac + kAcFcsAimYawOffset, true);
+            capture_angle(ac + kAcFcsAimPitchOffset, false);
+            capture_angle(ac + kAcFcsBaseYawOffset, true);
+            capture_angle(ac + kAcFcsBasePitchOffset, false);
+
+            for (u32 i = 0; i < kAcLockSlotCount; ++i) {
+                const u32 slot = ac + kAcLockSlotBaseOffset + i * kAcLockSlotStride;
+                const u32 target = u32(mem.Read(slot, 4));
+                if (target == 0u) continue;
+                LockSlotSample ls{};
+                ls.target = target;
+                if (ReadVec4(slot + 0x30u, ls.pos30)) {
+                    const Vec3 p3 = {{ls.pos30[0], ls.pos30[1], ls.pos30[2]}};
+                    ls.has30 = ValidVec3(p3) && std::isfinite(ls.pos30[3]);
+                }
+                if (ReadFloat(slot + 0x40u, ls.ang40) && ValidAngle(ls.ang40)) ls.has40 = true;
+                if (ReadFloat(slot + 0x44u, ls.ang44) && ValidAngle(ls.ang44)) ls.has44 = true;
+                g_lock_slot_curr.emplace(slot, ls);
+            }
+        }
     }
 
     const u32 map_hdr = u32(mem.Read(gp + kGpMapHeaderPtr, 4));
@@ -440,7 +720,8 @@ void TakeDownScene(u32 gp) {
         CaptureObjectArray(mem, enemy_objs, enemy_count);
     }
 
-    // 3. Active particles and projectiles from the render pointer list.
+    // 3. Active particles, projectiles, and booster/attached effect matrices
+    //    from the render pointer list (0x003C1780, processed by F_00111FF0).
     g_part_prev.swap(g_part_curr);
     g_part_curr.clear();
     const s32 part_count = s32(mem.Read(gp + kGpParticleCount, 4));
@@ -448,12 +729,39 @@ void TakeDownScene(u32 gp) {
         const u32 n = u32(std::min(part_count, 1024));
         for (u32 i = 0; i < n; ++i) {
             const u32 entry = u32(mem.Read(kParticleListAddr + i * 4u, 4));
-            if (entry < kParticleMinAddr || entry + 0x90u > kParticleMaxAddr) continue;
+            if (entry < kParticleMinAddr || entry + 0xB0u > kParticleMaxAddr) continue;
+            const u8 flags = u8(mem.Read(entry + 0x0Cu, 1));
+
+            // Matrix-driven effects:
+            //   - flags & 0x80: AC booster flames (F_0014B2F8/F_0014B580/F_001880E0)
+            //     and attached OB/weapon effects (F_001A5950/F_001A59F8/F_00188230)
+            //     whose 4x4 (possibly scaled) world matrix lives at *(entry+0x20).
+            //   - flags & 0x40: parent-matrix effects (F_00111B88, e.g. F_0013B490,
+            //     F_0014BC78) that multiply *(entry+0x20) by the entry's local TRS.
+            if ((flags & 0xC0u) != 0u) {
+                const u32 mat_ptr = u32(mem.Read(entry + 0x20u, 4));
+                if (mat_ptr >= kRamMin && mat_ptr + 64u <= kRamMax) {
+                    Mat4 pm{};
+                    if (ReadMat4(mat_ptr, pm) && ScaledOrRigidMat4(pm.m)) {
+                        g_scaled_mat_curr.emplace(mat_ptr, pm);
+                    }
+                }
+            }
+            if ((flags & 0x80u) != 0u) continue;
+
             ParticleSample s{};
             s.id = u16(mem.Read(entry, 2));
-            if (!ReadVec3(entry + 0x80u, s.pos80) || !ValidVec3(s.pos80)) continue;
+            s.flags = flags;
+            if (ReadVec3(entry + 0x80u, s.pos80) && ValidVec3(s.pos80)) s.has80 = true;
             if (ReadVec3(entry + 0x60u, s.pos60) && ValidVec3(s.pos60)) s.has60 = true;
-            g_part_curr.emplace(entry, s);
+            if (ReadVec3(entry + 0x90u, s.rot90) && ValidAngle(s.rot90.v[0]) && ValidAngle(s.rot90.v[1]) &&
+                ValidAngle(s.rot90.v[2])) {
+                s.has90 = true;
+            }
+            if (ReadVec3(entry + 0xA0u, s.scaleA0) && ValidVec3(s.scaleA0)) s.hasA0 = true;
+            if (s.has80 || s.has60 || s.has90 || s.hasA0) {
+                g_part_curr.emplace(entry, s);
+            }
         }
     }
 }
@@ -535,7 +843,27 @@ void PlaceSceneBetween(float t) {
         g_placed_mats.push_back(pm);
     }
 
-    // 3. Object root positions (+0x10, used by shadow projection & HUD lock-on).
+    // 2b. Scaled / rigid external effect matrices (AC booster flames & attached
+    //     effects referenced via *(entry + 0x20) in F_00111FF0).
+    for (const auto& [addr, now] : g_scaled_mat_curr) {
+        if (g_mat_curr.find(addr) != g_mat_curr.end()) continue;
+        const auto it = g_scaled_mat_prev.find(addr);
+        if (it == g_scaled_mat_prev.end()) continue;
+        const Mat4& prev = it->second;
+        const float d[3] = {now.m[12] - prev.m[12], now.m[13] - prev.m[13], now.m[14] - prev.m[14]};
+        const float moved = std::sqrt(Dot3(d, d));
+        if (moved > kObjectCutDist) continue;
+        if (std::memcmp(prev.m, now.m, 64) == 0) continue;
+        u8* p = generated::RamPointer(addr, 64);
+        if (!p) continue;
+        PlacedMat4 pm{addr, {}, {}};
+        std::memcpy(pm.was.m, p, 64);
+        pm.placed = BlendScaledMat4(prev, now, t);
+        std::memcpy(p, pm.placed.m, 64);
+        g_placed_mats.push_back(pm);
+    }
+
+    // 3. Object root positions (+0x10), AC pos (+0x50), and FCS origin (+0x120).
     for (const auto& [addr, now] : g_pos_curr) {
         const auto it = g_pos_prev.find(addr);
         if (it == g_pos_prev.end()) continue;
@@ -552,24 +880,70 @@ void PlaceSceneBetween(float t) {
         g_placed_vecs.push_back(pv);
     }
 
-    // 4. Particles and projectiles (+0x80 and +0x60).
+    // 3b. AC yaw/pitch and FCS aim/base angles (read by F_00158F50 -> F_00159788 / F_001595D0).
+    auto place_float = [&](u32 addr, float prev_v, float now_v, bool wrap) {
+        const float delta = wrap ? AngleDelta(prev_v, now_v) : (now_v - prev_v);
+        if (std::fabs(delta) <= 1e-6f || std::fabs(delta) > kAngleCutRad) return;
+        u8* p = generated::RamPointer(addr, 4);
+        if (!p) return;
+        PlacedFloat pf{addr, 0.0f, 0.0f};
+        std::memcpy(&pf.was, p, 4);
+        pf.placed = wrap ? WrapAnglePi(prev_v + t * delta) : (prev_v + t * delta);
+        std::memcpy(p, &pf.placed, 4);
+        g_placed_floats.push_back(pf);
+    };
+    for (const auto& [addr, now] : g_scalar_curr) {
+        const auto it = g_scalar_prev.find(addr);
+        if (it == g_scalar_prev.end()) continue;
+        place_float(addr, it->second.val, now.val, now.wrap);
+    }
+
+    // 3c. Lock-on target slot world positions (+0x30) and relative angles (+0x40/+0x44).
+    for (const auto& [slot, now] : g_lock_slot_curr) {
+        const auto it = g_lock_slot_prev.find(slot);
+        if (it == g_lock_slot_prev.end() || it->second.target != now.target) continue;
+        const LockSlotSample& prev = it->second;
+        if (now.has30 && prev.has30) {
+            const float d[3] = {
+                now.pos30[0] - prev.pos30[0],
+                now.pos30[1] - prev.pos30[1],
+                now.pos30[2] - prev.pos30[2],
+            };
+            const float moved = std::sqrt(Dot3(d, d));
+            if (moved > 1e-6f && moved <= kObjectCutDist) {
+                if (u8* p = generated::RamPointer(slot + 0x30u, 12)) {
+                    PlacedVec3 pv{slot + 0x30u, {}, {}};
+                    std::memcpy(pv.was.v, p, 12);
+                    for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.pos30[k] + t * d[k];
+                    std::memcpy(p, pv.placed.v, 12);
+                    g_placed_vecs.push_back(pv);
+                }
+            }
+        }
+        if (now.has40 && prev.has40) place_float(slot + 0x40u, prev.ang40, now.ang40, true);
+        if (now.has44 && prev.has44) place_float(slot + 0x44u, prev.ang44, now.ang44, false);
+    }
+
+    // 4. Particles and projectiles (+0x80, +0x60, +0x90 rotation, +0xA0 scale).
     for (const auto& [entry, now] : g_part_curr) {
         const auto it = g_part_prev.find(entry);
         if (it == g_part_prev.end() || it->second.id != now.id) continue;
         const ParticleSample& prev = it->second;
-        const float d80[3] = {
-            now.pos80.v[0] - prev.pos80.v[0],
-            now.pos80.v[1] - prev.pos80.v[1],
-            now.pos80.v[2] - prev.pos80.v[2],
-        };
-        const float m80 = std::sqrt(Dot3(d80, d80));
-        if (m80 > 1e-5f && m80 <= kParticleCutDist) {
-            if (u8* p = generated::RamPointer(entry + 0x80u, 12)) {
-                PlacedVec3 pv{entry + 0x80u, {}, {}};
-                std::memcpy(pv.was.v, p, 12);
-                for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.pos80.v[k] + t * d80[k];
-                std::memcpy(p, pv.placed.v, 12);
-                g_placed_vecs.push_back(pv);
+        if (now.has80 && prev.has80) {
+            const float d80[3] = {
+                now.pos80.v[0] - prev.pos80.v[0],
+                now.pos80.v[1] - prev.pos80.v[1],
+                now.pos80.v[2] - prev.pos80.v[2],
+            };
+            const float m80 = std::sqrt(Dot3(d80, d80));
+            if (m80 > 1e-5f && m80 <= kParticleCutDist) {
+                if (u8* p = generated::RamPointer(entry + 0x80u, 12)) {
+                    PlacedVec3 pv{entry + 0x80u, {}, {}};
+                    std::memcpy(pv.was.v, p, 12);
+                    for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.pos80.v[k] + t * d80[k];
+                    std::memcpy(p, pv.placed.v, 12);
+                    g_placed_vecs.push_back(pv);
+                }
             }
         }
         if (now.has60 && prev.has60) {
@@ -584,6 +958,40 @@ void PlaceSceneBetween(float t) {
                     PlacedVec3 pv{entry + 0x60u, {}, {}};
                     std::memcpy(pv.was.v, p, 12);
                     for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.pos60.v[k] + t * d60[k];
+                    std::memcpy(p, pv.placed.v, 12);
+                    g_placed_vecs.push_back(pv);
+                }
+            }
+        }
+        if (now.has90 && prev.has90) {
+            const float dr[3] = {
+                AngleDelta(prev.rot90.v[0], now.rot90.v[0]),
+                AngleDelta(prev.rot90.v[1], now.rot90.v[1]),
+                AngleDelta(prev.rot90.v[2], now.rot90.v[2]),
+            };
+            const float max_dr = std::max({std::fabs(dr[0]), std::fabs(dr[1]), std::fabs(dr[2])});
+            if (max_dr > 1e-5f && max_dr <= kAngleCutRad) {
+                if (u8* p = generated::RamPointer(entry + 0x90u, 12)) {
+                    PlacedVec3 pv{entry + 0x90u, {}, {}};
+                    std::memcpy(pv.was.v, p, 12);
+                    for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.rot90.v[k] + t * dr[k];
+                    std::memcpy(p, pv.placed.v, 12);
+                    g_placed_vecs.push_back(pv);
+                }
+            }
+        }
+        if (now.hasA0 && prev.hasA0) {
+            const float ds[3] = {
+                now.scaleA0.v[0] - prev.scaleA0.v[0],
+                now.scaleA0.v[1] - prev.scaleA0.v[1],
+                now.scaleA0.v[2] - prev.scaleA0.v[2],
+            };
+            const float max_ds = std::max({std::fabs(ds[0]), std::fabs(ds[1]), std::fabs(ds[2])});
+            if (max_ds > 1e-5f && max_ds <= kScaleCutDelta) {
+                if (u8* p = generated::RamPointer(entry + 0xA0u, 12)) {
+                    PlacedVec3 pv{entry + 0xA0u, {}, {}};
+                    std::memcpy(pv.was.v, p, 12);
+                    for (int k = 0; k < 3; ++k) pv.placed.v[k] = prev.scaleA0.v[k] + t * ds[k];
                     std::memcpy(p, pv.placed.v, 12);
                     g_placed_vecs.push_back(pv);
                 }
@@ -728,10 +1136,14 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
     // Update target rate (enters/leaves 120, 144, display, or unlocked).
     ps2host::HighFpsPicture();
 
-    // Place interpolated camera, objects, bones, and particles before any 3D
-    // DMA is kicked for this picture.
+    g_picture_ran_step = ran_step;
+    g_lock_reticle_stepped_count = 0;
+    g_picture_t = ps2host::HighFpsActive() ? std::clamp(ps2host::HighFpsPictureTime(), 0.0f, 1.0f) : 1.0f;
+
+    // Place interpolated camera, objects, bones, booster/effect matrices,
+    // FCS/lock-on transforms, and particles before any 3D DMA is kicked.
     if (ps2host::HighFpsActive()) {
-        PlaceSceneBetween(ps2host::HighFpsPictureTime());
+        PlaceSceneBetween(g_picture_t);
     }
 
     // Build and kick the deferred primary VIF1 chain (terrain, enemies, ACs,
@@ -787,7 +1199,117 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
     // All VIF1 DMAs have completed inside F_0012B600; restore canonical RAM
     // immediately before F_0015B198 and the mission event VM (F_001A82A0).
     PutBackScene();
+    g_picture_ran_step = false;
     return true;
+}
+
+bool HighFpsOnLockReticleMain(lifted::Context& c) {
+    if (!g_in_mission || !ps2host::HighFpsActive()) return false;
+
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const u32 gp = u32(c.r[28]);
+    const u32 slots_base = u32(c.r[4]);
+    const u32 count = std::min(u32(c.r[5]), 16u);
+    const u32 freeze_before = u32(mem.Read(gp + kGpFreezeCounter, 4));
+    const bool genuinely_frozen = g_skip_step ? (g_saved_freeze != 0u) : (freeze_before != 0u);
+
+    if (genuinely_frozen) {
+        g_lock_reticle_smooth.clear();
+        return false;
+    }
+
+    // Advance canonical 60 Hz lock-on reticle smoothing (slot+0x70 / +0x74)
+    // once per simulation step using canonical ViewProj and canonical target
+    // positions so step frames never mix t-interpolated projections into
+    // canonical state and non-step frames never snap to unsmoothed positions.
+    bool already_stepped_base = false;
+    for (u32 i = 0; i < g_lock_reticle_stepped_count; ++i) {
+        if (g_lock_reticle_stepped_bases[i] == slots_base) {
+            already_stepped_base = true;
+            break;
+        }
+    }
+    if (g_picture_ran_step && !already_stepped_base && slots_base >= kRamMin &&
+        slots_base + count * kAcLockSlotStride <= kRamMax) {
+        if (g_lock_reticle_stepped_count < 4u) {
+            g_lock_reticle_stepped_bases[g_lock_reticle_stepped_count++] = slots_base;
+        }
+        Mat4 canon_vp{};
+        const bool have_vp = g_cam_placed ? (canon_vp = g_cam_was_vp, true) : ReadMat4(kViewProjMatrixAddr, canon_vp);
+        if (have_vp) {
+            for (u32 i = 0; i < count; ++i) {
+                const u32 slot = slots_base + i * kAcLockSlotStride;
+                const u32 target = u32(mem.Read(slot, 4));
+                const u16 flags = u16(mem.Read(slot + 0x0Eu, 2));
+                if (target == 0u || (flags & 0x0Eu) == 0u) {
+                    g_lock_reticle_smooth.erase(slot);
+                    continue;
+                }
+                float pos[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                bool have_pos = false;
+                const auto it = g_lock_slot_curr.find(slot);
+                if (it != g_lock_slot_curr.end() && it->second.target == target && it->second.has30) {
+                    std::memcpy(pos, it->second.pos30, 16);
+                    have_pos = true;
+                } else {
+                    have_pos = ReadVec4(slot + 0x30u, pos);
+                }
+                s32 sx = 0, sy = 0, sz = 0;
+                if (!have_pos || !ProjectWorldToGs(canon_vp, pos, sx, sy, sz)) {
+                    g_lock_reticle_smooth.erase(slot);
+                    continue;
+                }
+                const s32 raw_x = sx & ~0xF;
+                const s32 raw_y = sy & ~0xF;
+                const s32 prev_x = s32(mem.Read(slot + 0x70u, 4));
+                const s32 prev_y = s32(mem.Read(slot + 0x74u, 4));
+                const s32 next_x = StepAc2ReticleSmooth(prev_x, raw_x);
+                const s32 next_y = StepAc2ReticleSmooth(prev_y, raw_y);
+                mem.Write(slot + 0x70u, u32(next_x), 4);
+                mem.Write(slot + 0x74u, u32(next_y), 4);
+                g_lock_reticle_smooth[slot] = LockReticleSmooth{target, prev_x, prev_y, next_x, next_y, true};
+            }
+        }
+    }
+
+    // Hold gp+kGpFreezeCounter = 1 across F_00159080 so it skips its internal
+    // step-only smoothing mutation and draws at the exact (x, y) returned by
+    // F_00123CC8 + HighFpsOnLockReticleProject (keeping widescreen's pivot
+    // aligned with the drawn reticle on every frame).
+    mem.Write(gp + kGpFreezeCounter, 1u, 4);
+    g_in_lock_reticle_main = true;
+    F_00159080(c);
+    g_in_lock_reticle_main = false;
+    mem.Write(gp + kGpFreezeCounter, freeze_before, 4);
+    return true;
+}
+
+void HighFpsOnLockReticleProject(u32 ra, u32 pos_ptr, u32 out_ptr) {
+    if (!g_in_lock_reticle_main || ra != kRaLockReticleProject) return;
+    if (pos_ptr < kRamMin + 0x30u || out_ptr == 0u) return;
+
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const s32 px = s32(mem.Read(out_ptr + 0x0u, 4));
+    const s32 py = s32(mem.Read(out_ptr + 0x4u, 4));
+    const s32 pz = s32(mem.Read(out_ptr + 0x8u, 4));
+    if (u32(px) > 0xFFF0u || py < 0 || py > 0xFFF0 || pz < 0) return;
+
+    const u32 slot = pos_ptr - 0x30u;
+    const auto it = g_lock_reticle_smooth.find(slot);
+    if (it == g_lock_reticle_smooth.end() || !it->second.valid) return;
+    const u32 target = u32(mem.Read(slot, 4));
+    if (target != it->second.target) return;
+
+    s32 draw_x = it->second.curr_x;
+    s32 draw_y = it->second.curr_y;
+    if (BlendEnabled() && !g_cam_cut && g_picture_t < 0.9999f) {
+        draw_x = s32(std::lround(float(it->second.prev_x) + g_picture_t * float(it->second.curr_x - it->second.prev_x)));
+        draw_y = s32(std::lround(float(it->second.prev_y) + g_picture_t * float(it->second.curr_y - it->second.prev_y)));
+    }
+    draw_x = std::clamp(draw_x & ~0xF, 0, 0xFFF0);
+    draw_y = std::clamp(draw_y & ~0xF, 0, 0xFFF0);
+    mem.Write(out_ptr + 0x0u, u32(draw_x), 4);
+    mem.Write(out_ptr + 0x4u, u32(draw_y), 4);
 }
 
 bool HighFpsOnHudRender(lifted::Context& c) {

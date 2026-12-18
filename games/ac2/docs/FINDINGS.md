@@ -161,7 +161,33 @@ per iteration (`games/ac2/port/high_fps.cpp`).
   and a bone array (`*(obj+0xA0)`, count `*(u16*)(obj+0x04)`, stride `0x100`)
   whose current 4x4 matrix sits at `bone+0x40`. Active particles and
   projectiles live in `0x003C1780` (count `*(gp+0xFFFFB354)`) with world
-  positions at `+0x80` and `+0x60`.
+  positions at `+0x80` and `+0x60`, rotation at `+0x90`, and scale at `+0xA0`.
+  Matrix-driven effects with `flags (+0x0C) & 0x80` (AC main/leg/side booster
+  flames built by `F_0014B580` via `F_001880E0`, and attached OB/weapon effects
+  via `F_00188230`) or `flags & 0x40` (parent-matrix effects in `F_00111B88`)
+  instead read an external 4x4 (possibly scaled or zero-scale) world matrix at
+  `*(entry+0x20)` directly in `F_00111FF0`; `high_fps.cpp` snapshots and blends
+  these with orthonormal rotation + linear axis-scale/translation interpolation
+  so booster flames stay attached to the AC nozzle and scale cleanly on
+  ignition/shutdown.
+- Lock-on and FCS HUD (`F_00158F50` -> `F_00159788` / `F_001595D0` /
+  `F_00159080`): `F_00159788` (3D FCS lock box) and `F_001595D0` (primary aim
+  diamond) read the player AC struct (`0x002BB8F0`, stride `0x38E0`, up to 2
+  ACs) for position (`+0x50`), pitch (`+0x30`), yaw (`+0x64`), FCS aim/base
+  angles (`+0x108/+0x10C/+0x110/+0x114`), FCS origin (`+0x120`), and 12 lock-on
+  slots (`+0x130`, stride `0x80`: world pos `+0x30`, relative angles
+  `+0x40/+0x44`, keyed by target pointer `+0x00`). All of these are
+  interpolated alongside the camera and restored after `F_0012B600`.
+  Additionally, `F_00159080` checks `gp+0xFFFFB214` (freeze counter) to gate
+  its 25% exponential reticle smoothing (`slot+0x70/+0x74`): when zero (step
+  frames) it smooths and draws at the smoothed position, whereas when non-zero
+  (non-step frames) it skips smoothing and draws at the raw projected position,
+  which previously caused lock-on reticles to snap back and forth across step
+  boundaries. `widescreen.cpp`'s `0x00159080` and `0x00123CC8` overrides call
+  into `HighFpsOnLockReticleMain` / `HighFpsOnLockReticleProject` so canonical
+  `slot+0x70/+0x74` advances once per 60 Hz step from canonical `ViewProj` +
+  target position while every rendered frame draws at the `t`-interpolated
+  smoothed GS coordinate (keeping widescreen's reticle pivot aligned).
 - Deferring the primary VIF1 build (`F_0012CA78` at `0x00108494`, which copies
   `bone+0x40` -> `bone+0x00` and builds the VIF1 chain for terrain, enemies,
   ACs, and all 6 AC part tables `0x002CE400..0x002CF5FF`, then kicks via
