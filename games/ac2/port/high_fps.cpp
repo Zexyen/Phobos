@@ -8,10 +8,12 @@
  *     AC2's own freeze-step counter gp+0xFFFFB214 = 1, skipping pad edge
  *     polling, SoundTick/BgmPoll, and gating fade/HUD/message timers) while
  *     running the full 3D + HUD render pipeline.
- *   - Step pictures defer the terrain VIF1 kick (F_0010E1B0 at 0x001084A8)
- *     and dynamic object list build (F_0012B5D0 at 0x00108ADC) until right
- *     before SceneRender (F_0012B600), after collision (F_0014F260) has
- *     finished on 100% canonical simulation state.
+ *   - All high-FPS pictures defer the primary 3D VIF1 build (F_0012CA78 at
+ *     0x00108494, which copies bone+0x40 -> bone+0x00 and builds the VIF1
+ *     chain for terrain, enemies, ACs, and AC parts) and dynamic object list
+ *     build (F_0012B5D0 at 0x00108ADC) until right before SceneRender
+ *     (F_0012B600), after collision (F_0014F260) has finished on 100%
+ *     canonical simulation state.
  *   - Immediately before 3D rendering, the camera (0x002B5A00 View,
  *     0x002B5A80 InvViewRot, 0x002B5C00 / 0x002B5D80 ViewProj = View * Proj),
  *     ACs, AC weapon/arm parts, dynamic scene objects, enemies, bone
@@ -40,14 +42,14 @@
 #include "ps2host/memory.h"
 #include "ps2host/run.h"
 #include "ps2rt/generated.h"
+#include "ps2rt/lifted.h"
 
 extern void F_00101F10(lifted::Context& c);
 extern void F_0010E1B0(lifted::Context& c);
 extern void F_00115078(lifted::Context& c);
 extern void F_0012B5D0(lifted::Context& c);
 extern void F_0012B600(lifted::Context& c);
-extern void F_00198D80(lifted::Context& c);
-extern void F_00199098(lifted::Context& c);
+extern void F_0012CA78(lifted::Context& c);
 extern void F_00199AF8(lifted::Context& c);
 extern void F_00281BA0(lifted::Context& c);
 
@@ -85,8 +87,8 @@ constexpr u32 kMessageBoxBase = 0x003E8C80u;
 constexpr u32 kMessageShowFlagAddr = 0x003B8E83u;
 
 // GP-relative globals in F_00108338.
-constexpr u32 kGpStepCounter = 0xFFFFB1D0u;
 constexpr u32 kGpFreezeCounter = 0xFFFFB214u;
+constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
 constexpr u32 kGpAcCount = 0xFFFFB2B4u;
 constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
 constexpr u32 kGpSceneObjsPtr = 0xFFFFB2C0u;
@@ -95,14 +97,14 @@ constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
 
 // Call sites inside F_00108338.
-constexpr u32 kRaMissionTerrainKick = 0x001084A8u;
 constexpr u32 kRaMissionPadEdge = 0x001084E8u;
 constexpr u32 kRaMissionDynObjBuild = 0x00108ADCu;
 
-// Function addresses owned directly by high_fps.cpp.
+// Function addresses owned directly by high_fps.cpp or dispatched via lifted::Call.
 constexpr u32 kAddrPadEdge = 0x00101F10u;
-constexpr u32 kAddrKickVif1 = 0x0010E1B0u;
 constexpr u32 kAddrDynObjBuild = 0x0012B5D0u;
+constexpr u32 kAddrMsgTextDraw = 0x00198D80u;
+constexpr u32 kAddrMsgBoxDraw = 0x00199098u;
 constexpr u32 kAddrGsSyncV = 0x00281BA0u;
 
 constexpr u32 kRamMin = 0x00100000u;
@@ -147,10 +149,10 @@ bool g_saved_frame_counter_valid = false;
 u32 g_gp = 0;
 u32 g_step_count = 0;
 
-// Deferred terrain kick and dynamic object build so every 3D pass uses the
-// same interpolation factor t after collision finishes on canonical state.
-bool g_has_deferred_terrain = false;
-u32 g_deferred_terrain_ptr = 0;
+// Deferred primary VIF1 build (terrain/enemies/ACs) and dynamic object build
+// so every 3D pass copies interpolated bone+0x40 -> bone+0x00 at the same t
+// after collision finishes on canonical state.
+bool g_has_deferred_terrain_build = false;
 bool g_has_deferred_dynobj = false;
 
 // Camera snapshot state (from 0x002B5A00 View matrix).
@@ -345,17 +347,22 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
         const u32 obj = base + i * kObjStride;
         if (obj + kObjStride > kRamMax) break;
         Mat4 root;
-        if (ReadMat4(obj + 0x40u, root) && ShapedMat4(root.m)) {
+        const bool root_valid = ReadMat4(obj + 0x40u, root) && ShapedMat4(root.m);
+        if (root_valid) {
             g_mat_curr.emplace(obj + 0x40u, root);
+        }
+        const u16 bone_count = u16(mem.Read(obj + 0x04u, 2));
+        const u32 bone_ptr = u32(mem.Read(obj + 0xA0u, 4));
+        const bool has_bones =
+            bone_count > 0 && bone_count <= 128 && bone_ptr >= kRamMin &&
+            bone_ptr + u32(bone_count) * kBoneStride <= kRamMax;
+        if (root_valid || has_bones) {
             Vec3 pos;
             if (ReadVec3(obj + 0x10u, pos) && ValidVec3(pos)) {
                 g_pos_curr.emplace(obj + 0x10u, pos);
             }
         }
-        const u16 bone_count = u16(mem.Read(obj + 0x04u, 2));
-        const u32 bone_ptr = u32(mem.Read(obj + 0xA0u, 4));
-        if (bone_count > 0 && bone_count <= 128 && bone_ptr >= kRamMin &&
-            bone_ptr + u32(bone_count) * kBoneStride <= kRamMax) {
+        if (has_bones) {
             for (u32 b = 0; b < bone_count; ++b) {
                 const u32 mat_addr = bone_ptr + b * kBoneStride + 0x40u;
                 Mat4 bm;
@@ -418,7 +425,8 @@ void TakeDownScene(u32 gp) {
     const s32 ac_count = s32(mem.Read(gp + kGpAcCount, 4));
     if (ac_count > 0) {
         CaptureObjectArray(mem, kAcObjTableAddr, u32(std::min(ac_count, 8)));
-        CaptureObjectArray(mem, kAcPartTableAddr, 16u);
+        // 6 AC part tables x 2 ACs (0x002CE400..0x002CF5FF); 0x002CF600+ is AC shadows.
+        CaptureObjectArray(mem, kAcPartTableAddr, 12u);
     }
 
     const u32 map_hdr = u32(mem.Read(gp + kGpMapHeaderPtr, 4));
@@ -451,10 +459,10 @@ void TakeDownScene(u32 gp) {
 }
 
 void PlaceSceneBetween(float t) {
-    if (!BlendEnabled() || !g_cam_has_prev || !g_cam_has_curr) return;
-    if (t >= 0.9999f || g_cam_cut) {
-        // Even at t=1.0 or on a camera cut, keep 0x002B5D80 (terrain & dynamic
-        // objects) aligned with 0x002B5C00 (particles & reticles) on step frames.
+    if (!BlendEnabled() || !g_cam_has_prev || !g_cam_has_curr || t >= 0.9999f || g_cam_cut) {
+        // Even on the first frame, when blending is disabled, at t=1.0, or on
+        // a camera cut, keep 0x002B5D80 (terrain, enemies, ACs & dynamic
+        // objects) aligned with 0x002B5C00 (particles & reticles).
         if (ReadMat4(kViewMatrixAddr, g_cam_was_view) && ReadMat4(kInvViewRotAddr, g_cam_was_inv) &&
             ReadMat4(kViewProjMatrixAddr, g_cam_was_vp) && ReadMat4(kRenderViewProjAddr, g_cam_was_rvp)) {
             g_cam_put_view = g_cam_was_view;
@@ -602,8 +610,7 @@ void LeaveMission(const char* why) {
     }
     g_in_mission = false;
     g_skip_step = false;
-    g_has_deferred_terrain = false;
-    g_deferred_terrain_ptr = 0;
+    g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
     ResetSnapshots();
     ps2host::HighFpsLeave(why);
@@ -612,15 +619,6 @@ void LeaveMission(const char* why) {
 void PadEdgeOverride(lifted::Context& c) {
     if (g_skip_step && u32(c.r[31]) == kRaMissionPadEdge) return;
     F_00101F10(c);
-}
-
-void KickVif1Override(lifted::Context& c) {
-    if (g_in_mission && u32(c.r[31]) == kRaMissionTerrainKick && ps2host::HighFpsActive()) {
-        g_has_deferred_terrain = true;
-        g_deferred_terrain_ptr = u32(c.r[4]);
-        return;
-    }
-    F_0010E1B0(c);
 }
 
 void DynObjBuildOverride(lifted::Context& c) {
@@ -669,8 +667,7 @@ void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_
     }
 
     RestoreMissionCounters(mem, gp);
-    g_has_deferred_terrain = false;
-    g_deferred_terrain_ptr = 0;
+    g_has_deferred_terrain_build = false;
     g_has_deferred_dynobj = false;
     g_in_mission = true;
 }
@@ -703,6 +700,17 @@ void HighFpsAfterVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutsce
 
 bool HighFpsShouldSkipStep() { return g_skip_step; }
 
+bool HighFpsOnTerrainBuild(lifted::Context& c) {
+    if (!g_in_mission || !ps2host::HighFpsActive()) return false;
+    // Defer F_0012CA78 until HighFpsOnSceneRender (after PlaceSceneBetween) so
+    // its bone+0x40 -> bone+0x00 copies for terrain, enemies, ACs, and AC parts
+    // use interpolated poses rather than stale/un-interpolated step matrices.
+    g_has_deferred_terrain_build = true;
+    const u32 gp = u32(c.r[28]);
+    ps2host::GuestMemory().Write(gp + kGpVif1TerrainPtr, 0u, 4);
+    return true;
+}
+
 bool HighFpsOnSceneRender(lifted::Context& c) {
     if (!g_in_mission) return false;
 
@@ -726,21 +734,27 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
         PlaceSceneBetween(ps2host::HighFpsPictureTime());
     }
 
-    // Kick deferred terrain VIF1 list and build deferred dynamic objects now
-    // that collision has finished and interpolated transforms are in RAM.
+    // Build and kick the deferred primary VIF1 chain (terrain, enemies, ACs,
+    // and AC parts) and dynamic object list now that collision has finished
+    // and interpolated transforms are in RAM.
     // Pass `c` directly (never a copy) because LoopHead verifies &c == current->context.
-    if (g_has_deferred_terrain) {
-        g_has_deferred_terrain = false;
-        if (g_deferred_terrain_ptr != 0u) {
-            const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_ra = c.r[31];
-            c.r[4] = u64(g_deferred_terrain_ptr);
+    if (g_has_deferred_terrain_build) {
+        g_has_deferred_terrain_build = false;
+        const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7],
+                  s_ra = c.r[31];
+        F_0012CA78(c);
+        const u32 terrain_ptr = u32(ps2host::GuestMemory().Read(gp + kGpVif1TerrainPtr, 4));
+        if (terrain_ptr != 0u) {
+            c.r[4] = u64(terrain_ptr);
             F_0010E1B0(c);
-            c.r[2] = s_v0;
-            c.r[3] = s_v1;
-            c.r[4] = s_a0;
-            c.r[31] = s_ra;
         }
-        g_deferred_terrain_ptr = 0;
+        c.r[2] = s_v0;
+        c.r[3] = s_v1;
+        c.r[4] = s_a0;
+        c.r[5] = s_a1;
+        c.r[6] = s_a2;
+        c.r[7] = s_a3;
+        c.r[31] = s_ra;
     }
     if (g_has_deferred_dynobj) {
         g_has_deferred_dynobj = false;
@@ -811,18 +825,22 @@ bool HighFpsOnMsgRender(lifted::Context& c) {
     const s16 state = s16(mem.Read(kMessageBoxBase + 0xF8u, 2));
     const s32 counter = s32(mem.Read(kMessageBoxBase + 0xFCu, 4));
 
+    // Dispatch via lifted::Call so widescreen.cpp's MsgBoxDrawOverride and
+    // MsgTextDrawOverride (aspect scaling + /255 ST UV fix) run identically on
+    // non-step and step pictures instead of flickering between stretched and
+    // aspect-corrected layouts.
     const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7], s_ra = c.r[31];
     if (state == 1 || state == 3) {
         c.r[4] = u64(s64(counter));
-        F_00199098(c);
+        lifted::Call(c, kAddrMsgBoxDraw, state == 1 ? 0x00199B74u : 0x00199CB0u);
     } else if (state == 2) {
         c.r[4] = 0x3E7ull;
-        F_00199098(c);
+        lifted::Call(c, kAddrMsgBoxDraw, 0x00199C54u);
         c.r[4] = 0xAAull;
         c.r[5] = 0xA7ull;
         c.r[6] = u64(kMessageBoxBase);
         c.r[7] = u64(s64(counter));
-        F_00198D80(c);
+        lifted::Call(c, kAddrMsgTextDraw, 0x00199C68u);
     }
     c.r[2] = s_v0;
     c.r[3] = s_v1;
@@ -852,7 +870,6 @@ void RegisterHighFpsOverrides() {
     ps2host::AddIdleLoop(0x002835F0u);
 
     ps2host::Override(kAddrPadEdge, PadEdgeOverride, "AC2 high fps: skip pad edge update on non-step pictures");
-    ps2host::Override(kAddrKickVif1, KickVif1Override, "AC2 high fps: defer terrain VIF1 kick until interpolated");
     ps2host::Override(kAddrDynObjBuild, DynObjBuildOverride,
                       "AC2 high fps: defer dynamic object list build until interpolated");
     ps2host::Override(kAddrGsSyncV, GsSyncVOverride, "AC2 high fps: blank watchdog and idle wait");

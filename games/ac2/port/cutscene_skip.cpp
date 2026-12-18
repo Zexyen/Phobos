@@ -196,10 +196,13 @@ void GsSetupOverride(lifted::Context& c) {
 }
 
 void TerrainBuildOverride(lifted::Context& c) {
-    if (g_skipping && u32(c.r[31]) == kRaMissionTerrainBuild) {
-        const u32 gp = u32(c.r[28]);
-        ps2host::GuestMemory().Write(gp + kGpVif1TerrainPtrOffset, 0u, 4);
-        return;
+    if (u32(c.r[31]) == kRaMissionTerrainBuild) {
+        if (g_skipping) {
+            const u32 gp = u32(c.r[28]);
+            ps2host::GuestMemory().Write(gp + kGpVif1TerrainPtrOffset, 0u, 4);
+            return;
+        }
+        if (HighFpsOnTerrainBuild(c)) return;
     }
     F_0012CA78(c);
 }
