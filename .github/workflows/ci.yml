@@ -106,7 +106,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: build/host-tests/_deps
-          key: ${{ steps.deps-cache.outputs.prefix }}-${{ hashFiles('engine/gpu/CMakeLists.txt', 'engine/cmake/libchdr.cmake') }}
+          key: ${{ steps.deps-cache.outputs.prefix }}-${{ hashFiles('engine/gpu/CMakeLists.txt', 'engine/cmake/libchdr.cmake', 'engine/cmake/steam_audio.cmake') }}
           restore-keys: |
             ${{ steps.deps-cache.outputs.prefix }}-
 
@@ -152,9 +152,10 @@ jobs:
         run: |
           clang++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Werror -pthread \
             -Iengine/host/include -Iengine/runtime/include -Iengine/host/src -Igames/ac2/port/sound \
+            -Ibuild/host-tests/_deps/steamaudio-src/include \
             games/ac2/port/sound/fs.cpp games/ac2/port/sound/ads.cpp games/ac2/port/sound/sdr.cpp \
             games/ac2/port/sound/syn.cpp games/ac2/port/sound/seq.cpp games/ac2/port/sound/mixer.cpp \
-            games/ac2/port/sound/test_sound_mixer.cpp \
+            games/ac2/port/sound/spatial.cpp games/ac2/port/sound/test_sound_mixer.cpp \
             build/host-tests/libps2host.a build/host-tests/libps2rt.a \
             build/host-tests/_deps/libchdr-build/libchdr-static.a \
             build/host-tests/_deps/libchdr-build/deps/lzma-25.01/libchdr-lzma.a \
@@ -163,6 +164,7 @@ jobs:
             build/host-tests/ps2gpu/libps2gpu.a build/host-tests/_deps/sdl3-build/libSDL3.a \
             build/host-tests/_deps/volk-build/libvolk.a -lm -ldl \
             -o build/host-tests/test_sound_mixer
+          cp build/host-tests/_deps/steamaudio-src/lib/linux-x64/libphonon.so build/host-tests/libphonon.so
           ./build/host-tests/test_sound_mixer
 
       - name: Run ps2gpu_tests (Mesa lavapipe)

@@ -20,6 +20,7 @@
 #include "launcher.h"
 #include "prompts.h"
 #include "settings_panel.h"
+#include "spatial_audio.h"
 #include "widescreen.h"
 #include "sound/sound.h"
 
@@ -134,6 +135,7 @@ void RegisterGameOverrides() {
     ac2::RegisterCutsceneSkipOverrides();
     ac2::RegisterFastSaveOverrides();
     ac2::RegisterHighFpsOverrides();
+    ac2::RegisterSpatialAudioOverrides();
     ac2::RegisterWidescreenOverrides();
     ac2::RegisterSettingsPanel();
     ac2::RegisterLauncher();

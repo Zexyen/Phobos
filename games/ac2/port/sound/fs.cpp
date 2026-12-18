@@ -20,6 +20,7 @@
 
 #include "mixer.h"
 #include "sound.h"
+#include "spatial.h"
 
 #include "ps2host/host.h"
 #include "ps2host/iop_sound.h"
@@ -284,6 +285,7 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
 }  // namespace
 
 void Init() {
+    spatial::SyncModeFromSettings();
     if (se_buffer) return;
     se_buffer = ps2host::iop::Allocate(kSeBufferSize);
     packet = ps2host::iop::Allocate(kPacketSize);

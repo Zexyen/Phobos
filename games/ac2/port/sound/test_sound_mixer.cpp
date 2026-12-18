@@ -17,6 +17,7 @@
 
 #include "mixer.h"
 #include "sound.h"
+#include "spatial.h"
 
 #include "ps2host/disc.h"
 #include "ps2host/host.h"
@@ -935,6 +936,160 @@ void BenchmarkNativeVsSpu2() {
           "native mixer is faster than software-emulated Spu2 across workloads");
 }
 
+/* ------------------------------------------------------------------------- */
+/* 10. 3D Spatial Audio & Surround Sound (Steam Audio HRTF, 5.1, 7.1)        */
+/* ------------------------------------------------------------------------- */
+void TestSpatialCoordinates() {
+    std::printf("[test] AC2 -> Steam Audio coordinate mapping\n");
+    using namespace ac2::sound::spatial;
+
+    // Camera at origin, yaw=0 (facing +Z in AC2), pitch=0 (level, -Y is up).
+    UpdateListenerFromAc2Camera({0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, true);
+    const ListenerPose L0 = CurrentListener();
+    Check(L0.valid, "listener pose valid");
+
+    float dist = 0.0f;
+    const Vec3 d_front = ComputeRelativeDirection(L0, {0.0f, 0.0f, 10.0f}, dist);
+    Check(std::fabs(dist - 10.0f) < 1e-4f && std::fabs(d_front.z + 1.0f) < 1e-4f &&
+              std::fabs(d_front.x) < 1e-4f && std::fabs(d_front.y) < 1e-4f,
+          "AC2 +Z maps to Steam Audio -Z (ahead)");
+
+    const Vec3 d_back = ComputeRelativeDirection(L0, {0.0f, 0.0f, -10.0f}, dist);
+    Check(std::fabs(d_back.z - 1.0f) < 1e-4f, "AC2 -Z maps to Steam Audio +Z (behind)");
+
+    const Vec3 d_right = ComputeRelativeDirection(L0, {10.0f, 0.0f, 0.0f}, dist);
+    Check(std::fabs(d_right.x - 1.0f) < 1e-4f, "AC2 +X maps to Steam Audio +X (right)");
+
+    const Vec3 d_above = ComputeRelativeDirection(L0, {0.0f, -10.0f, 0.0f}, dist);
+    Check(std::fabs(d_above.y - 1.0f) < 1e-4f, "AC2 -Y (up) maps to Steam Audio +Y (above)");
+
+    // Camera turned +90 deg right (yaw = +pi/2, facing +X in AC2):
+    // world (0, 0, -10) is now directly to the listener's RIGHT!
+    constexpr float kHalfPi = 1.57079632679f;
+    UpdateListenerFromAc2Camera({0.0f, 0.0f, 0.0f}, kHalfPi, 0.0f, true);
+    const Vec3 d_rot_right = ComputeRelativeDirection(CurrentListener(), {0.0f, 0.0f, -10.0f}, dist);
+    Check(std::fabs(d_rot_right.x - 1.0f) < 1e-3f && std::fabs(d_rot_right.z) < 1e-3f,
+          "yaw=+90 deg places AC2 -Z directly to listener right");
+}
+
+void TestSpatialHrtfAndSurround() {
+    std::printf("[test] Steam Audio HRTF, 5.1 Surround, and 7.1 Surround mixing\n");
+    using namespace ac2::sound;
+
+    const bool sa_loaded = spatial::SteamAudioLoaded();
+    std::printf("    Steam Audio runtime loaded: %s\n", sa_loaded ? "yes" : "no (fallback panner)");
+
+    HeldClock held;
+    const u32 iop_buf = ps2host::iop::Allocate(0x2000);
+    // Low-ish frequency looping wave so both directional speakers and 95 Hz LFE get energy.
+    const std::vector<u8> wave = MakeAdpcmWave(8, true, 1, 2);
+    WriteIopBytes(iop_buf, wave.data(), u32(wave.size()));
+
+    auto render_pos = [&](spatial::AudioMode mode, spatial::Vec3 src_pos, bool is_3d, u16 pitch,
+                          u32& out_ch_seen) -> std::array<double, spatial::kMaxChannels> {
+        std::array<double, spatial::kMaxChannels> energy{};
+        out_ch_seen = 0;
+
+        spatial::ResetSceneState();
+        spatial::SetAudioMode(mode);
+        spatial::UpdateListenerFromAc2Camera({0.0f, 0.0f, 0.0f}, 0.0f, 0.0f, true);
+
+        mixer::InitBackend(mixer::Backend::Native);
+        mixer::ResetForTest();
+        auto* nat = mixer::NativeInstance();
+        nat->SetOutput(nullptr);
+        nat->SetOutputFloat([&](const float* frames, u32 count, u32 ch) {
+            out_ch_seen = ch;
+            for (u32 i = 0; i < count; ++i) {
+                for (u32 c = 0; c < ch && c < spatial::kMaxChannels; ++c) {
+                    const double v = double(frames[std::size_t(i) * ch + c]);
+                    energy[c] += v * v;
+                }
+            }
+        });
+
+        mixer::Init();
+        mixer::SetCoreMainVolume(0, 0x3FFF, 0x3FFF);
+        mixer::SetCoreMainVolume(1, 0x3FFF, 0x3FFF);
+        mixer::UploadSampleData(0, 0, iop_buf, 0x5000, u32(wave.size()));
+
+        if (is_3d) {
+            spatial::OnSlotTriggered(0, true, false, 0, src_pos, 100.0f);
+            mixer::SetVoiceSpatial(1, 0, true, 0, spatial::GetSlot(0).generation, src_pos.x, src_pos.y, src_pos.z);
+        } else {
+            mixer::SetVoiceSpatial(1, 0, false, 0xFF, 0, 0.0f, 0.0f, 0.0f);
+        }
+        mixer::SetVoiceVolume(1, 0, 0x3000, 0x3000);
+        mixer::SetVoiceMonoVolume(1, 0, 0x3000);
+        mixer::SetVoicePitch(1, 0, pitch);
+        mixer::SetVoiceSample(1, 0, 0x5000);
+        mixer::SetVoiceAdsr(1, 0, 0x000F, 0x1FC0);
+        mixer::SetVoiceRouting(1, 0, true, true, false, false);
+        mixer::KeyOn(1, 0);
+
+        // Advance ~80 ms (enough for multiple 256-sample Steam Audio blocks).
+        for (int step = 0; step < 8; ++step) {
+            ps2host::AdvanceClock(10'000'000ull);
+            nat->Advance(ps2host::iop::NowUs());
+        }
+        nat->SetOutputFloat(nullptr);
+        return energy;
+    };
+
+    // 1. Headphones (3D HRTF): 2 channels, right source louder in R ear, left louder in L ear.
+    // Use mid-band pitch (0x2000) where head-shadowing ILD is pronounced on KEMAR HRTF.
+    u32 ch = 0;
+    const auto hrtf_right = render_pos(spatial::AudioMode::Hrtf, {20.0f, 0.0f, 0.0f}, true, 0x2000, ch);
+    std::printf("    HRTF right: L=%.4f R=%.4f\n", hrtf_right[0], hrtf_right[1]);
+    Check(ch == 2, "HRTF mode emits 2 channels");
+    Check(hrtf_right[1] > hrtf_right[0] * 1.5 && hrtf_right[1] > 1e-4,
+          "HRTF right-side emitter is louder in right ear");
+
+    const auto hrtf_left = render_pos(spatial::AudioMode::Hrtf, {-20.0f, 0.0f, 0.0f}, true, 0x2000, ch);
+    std::printf("    HRTF left:  L=%.4f R=%.4f\n", hrtf_left[0], hrtf_left[1]);
+    Check(hrtf_left[0] > hrtf_left[1] * 1.5 && hrtf_left[0] > 1e-4,
+          "HRTF left-side emitter is louder in left ear");
+
+    // 2. 5.1 Surround (6 channels: FL, FR, FC, LFE, BL, BR).
+    const auto s51_front = render_pos(spatial::AudioMode::Surround51, {0.0f, 0.0f, 20.0f}, true, 0x1000, ch);
+    Check(ch == 6, "5.1 mode emits 6 channels");
+    Check(s51_front[2] > s51_front[4] * 10.0 && s51_front[2] > s51_front[5] * 10.0 && s51_front[2] > 1e-4,
+          "5.1 front emitter focuses on Front Center (FC)");
+
+    const auto s51_bass = render_pos(spatial::AudioMode::Surround51, {0.0f, 0.0f, 20.0f}, true, 0x0400, ch);
+    Check(s51_bass[3] > 1e-6, "5.1 LFE channel receives low-frequency bass energy");
+
+    const auto s51_back_left = render_pos(spatial::AudioMode::Surround51, {-15.0f, 0.0f, -15.0f}, true, 0x1000, ch);
+    Check(s51_back_left[4] > s51_back_left[0] * 10.0 && s51_back_left[4] > s51_back_left[5] * 10.0,
+          "5.1 rear-left emitter focuses on Back Left (BL)");
+
+    const auto s51_back_right = render_pos(spatial::AudioMode::Surround51, {15.0f, 0.0f, -15.0f}, true, 0x1000, ch);
+    Check(s51_back_right[5] > s51_back_right[1] * 10.0 && s51_back_right[5] > s51_back_right[4] * 10.0,
+          "5.1 rear-right emitter focuses on Back Right (BR)");
+
+    // Non-spatial 2D sound in 5.1 stays on FL/FR (silent in rear/center).
+    const auto s51_2d = render_pos(spatial::AudioMode::Surround51, {0.0f, 0.0f, -20.0f}, false, 0x1000, ch);
+    Check(s51_2d[0] > 1e-4 && s51_2d[1] > 1e-4 && s51_2d[2] == 0.0 && s51_2d[4] == 0.0 && s51_2d[5] == 0.0,
+          "5.1 non-spatial 2D sound routes cleanly to FL/FR only");
+
+    // 3. 7.1 Surround (8 channels: FL, FR, FC, LFE, BL, BR, SL, SR).
+    const auto s71_side_right = render_pos(spatial::AudioMode::Surround71, {20.0f, 0.0f, 0.0f}, true, 0x1000, ch);
+    Check(ch == 8, "7.1 mode emits 8 channels");
+    Check(s71_side_right[7] > s71_side_right[6] * 10.0 && s71_side_right[7] > s71_side_right[0] * 10.0 &&
+              s71_side_right[7] > 1e-4,
+          "7.1 right-side emitter focuses on Side Right (SR)");
+
+    const auto s71_side_left = render_pos(spatial::AudioMode::Surround71, {-20.0f, 0.0f, 0.0f}, true, 0x1000, ch);
+    Check(s71_side_left[6] > s71_side_left[7] * 10.0 && s71_side_left[6] > s71_side_left[1] * 10.0 &&
+              s71_side_left[6] > 1e-4,
+          "7.1 left-side emitter focuses on Side Left (SL)");
+
+    // Restore default Stereo mode so subsequent tests are unaffected.
+    spatial::SetAudioMode(spatial::AudioMode::Stereo);
+    spatial::ResetSceneState();
+    ps2host::iop::Free(iop_buf);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -952,6 +1107,8 @@ int main(int argc, char** argv) {
     TestBankOverwriteInvalidatesCache();
     TestVoiceStealingAndInputVolumeRamp();
     BenchmarkNativeVsSpu2();
+    TestSpatialCoordinates();
+    TestSpatialHrtfAndSurround();
 
     std::printf(g_failures ? "ac2 sound mixer tests: %d failed\n" : "ac2 sound mixer tests: all passed\n", g_failures);
     return g_failures ? EXIT_FAILURE : EXIT_SUCCESS;

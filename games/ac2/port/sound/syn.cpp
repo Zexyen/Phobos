@@ -28,6 +28,7 @@
 
 #include "mixer.h"
 #include "sound.h"
+#include "spatial.h"
 
 #include <algorithm>
 #include <cmath>
@@ -91,6 +92,7 @@ struct Voice {
     u16 prio = 0;
     u16 note_vol = 0, vol = 0;       // program * split * sample * velocity; that by CC7 and expression
     u16 last_l = 0, last_r = 0;      // the VOLL/VOLR written
+    u16 last_mono = 0xFFFF;          // un-panned mono volume for 3D spatializer
     u16 bend_ovr = 0;                // the channel's one-shots at its note-on
     u8 expr_ovr = 0, pan_ovr = 0;
     s32 pan_base = 0;
@@ -199,6 +201,11 @@ u16 CalcVol(const Voice* v) { return u16((v->ch->vol * v->expr * v->note_vol) >>
 void WriteVolume(Voice* v) {
     const s32 base = s32(u32(v->vol) * v->port->master) / 256;  // the original's signed product
     const u32 vol = u32(std::max(0, base));
+    const u32 mono_vol = std::min<u32>(vol, 0x3FFF);
+    if (mono_vol != v->last_mono) {
+        v->last_mono = u16(mono_vol);
+        mixer::SetVoiceMonoVolume(v->core, v->vn, u16(mono_vol));
+    }
     const u32 l = std::min<u32>((v->gain_l * vol) >> 7, 0x3FFF), r = std::min<u32>((v->gain_r * vol) >> 7, 0x3FFF);
     if (l == v->last_l && r == v->last_r) return;
     v->last_l = u16(l);
@@ -265,6 +272,14 @@ void KeyOn(Voice* v) {
     v->expr = v->expr_ovr == 0xFF ? ch.expr : v->expr_ovr;
     v->vol = CalcVol(v);
     v->last_l = v->last_r = 0xFFFF;
+    v->last_mono = 0xFFFF;
+    if (v->id < spatial::kSeSlotCount) {
+        const spatial::SeSlotInfo slot = spatial::GetSlot(v->id);
+        mixer::SetVoiceSpatial(core, vn, slot.is_3d, v->id, slot.generation,
+                               slot.pos_ac2.x, slot.pos_ac2.y, slot.pos_ac2.z);
+    } else {
+        mixer::SetVoiceSpatial(core, vn, false, 0xFF, 0, 0.0f, 0.0f, 0.0f);
+    }
     WriteVolume(v);
     v->last_pitch = 0x7FFFFFFF;
     v->rate = u32((u64(IopU16(v->vagi + vagi::kRate)) << 16) * 0x057619F1 >> 42);  // rate * 65536 / 48000
