@@ -93,6 +93,16 @@ enters through `F_00138AB8(player, buttons)`.
   `$s6 == 1`) in missions, where `Cross` (`0x4000`) confirms and `Circle`
   (`0x2000`) cancels after a 144-frame (`0x90`) wait. `MapNativeKeyboardMenu`
   accepts both gameplay Select (`M`) and menu Select (`Backspace`) in `in_pause`.
+- Over Boost and Limiter Release (`F_00141B20`): checks held buttons (`ac+0xB4`)
+  against `look_down` (`ac+0x746`, default L2) and `look_up` (`ac+0x744`,
+  default R2) alongside a rising edge (`ac+0xB8`) on `over_boost` (`ac+0x74A`,
+  default R3). When the core has Limiter Release capability (`*(u64*)(ac+0x7A0)
+  & 0x200000`), is not overheated (`ac+0xEA <= 0`), and has not already expended
+  it (`!(ac+0x10 & 0x4)`), `F_00141B20` loads the core's OB Limit duration from
+  `ac+0x81E` into `ob_state+0x18` and suppresses normal Over Boost activation on
+  that frame. `MapNativeKeyboardGameplay` binds Limiter Release to `play.r1`
+  (`X` by default), emitting `look_up | look_down | over_boost` from the live
+  `ActionMasks`.
 
 ## Button Prompts & Key Assign UI
 

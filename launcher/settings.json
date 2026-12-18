@@ -492,6 +492,13 @@
      "help": "Activates Over Boost in missions and the arena."
     },
     {
+     "key": "bind.keyboard.play.r1",
+     "label": "Limiter release",
+     "kind": "key",
+     "default": "X",
+     "help": "Activates Limiter Release on cores with OB Limit (infinite energy for a limited time; equivalent to holding L2+R2 and pressing R3)."
+    },
+    {
      "key": "bind.keyboard.play.square",
      "label": "Fire weapon (also LMB)",
      "kind": "key",
