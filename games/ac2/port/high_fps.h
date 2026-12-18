@@ -12,6 +12,8 @@
  * collision, and event scripts never see interpolated values.
  */
 
+#include <cstdint>
+
 namespace lifted {
 struct Context;
 }
@@ -30,5 +32,11 @@ bool HighFpsOnSceneRender(lifted::Context& c);
 bool HighFpsOnHudRender(lifted::Context& c);
 bool HighFpsOnMsgRender(lifted::Context& c);
 void HighFpsOnCutsceneSkipStart();
+
+// Hooks invoked from widescreen.cpp's shared lock-on reticle overrides
+// (F_00159080 and F_00123CC8) so both widescreen pivot capture and high-FPS
+// reticle smoothing compose cleanly without conflicting overrides.
+bool HighFpsOnLockReticleMain(lifted::Context& c);
+void HighFpsOnLockReticleProject(std::uint32_t ra, std::uint32_t pos_ptr, std::uint32_t out_ptr);
 
 }  // namespace ac2

@@ -43,6 +43,7 @@
  */
 
 #include "widescreen.h"
+#include "high_fps.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1200,8 +1201,11 @@ void HudReplayOverride(lifted::Context& c) {
 }
 
 void Project3DOverride(lifted::Context& c) {
+    const u32 ra = u32(c.r[31]);
+    const u32 pos_ptr = u32(c.r[4]);
     const u32 out_ptr = u32(c.r[5]);
     F_00123CC8(c);
+    HighFpsOnLockReticleProject(ra, pos_ptr, out_ptr);
     if (g_scope.mode == DrawMode::kLockReticle3D && out_ptr != 0u) {
         ps2host::Memory& mem = ps2host::GuestMemory();
         const int x_gs = int(u32(mem.Read(out_ptr + 0x0u, 4)) & 0xFFFFFFF0u);
@@ -1218,6 +1222,7 @@ void LockReticleMainOverride(lifted::Context& c) {
     DrawScope next;
     next.mode = DrawMode::kLockReticle3D;
     ScopedDraw guard(next);
+    if (HighFpsOnLockReticleMain(c)) return;
     F_00159080(c);
 }
 
