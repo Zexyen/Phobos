@@ -393,18 +393,6 @@
       "defaults": { "button_prompts": "auto" }
     },
     {
-      "id": "renderer",
-      "label": "Renderer",
-      "group": "Advanced",
-      "help": "Graphics backend. Automatic uses Vulkan (with Software SDL as fallback).",
-      "choices": [
-        { "label": "Automatic", "set": { "renderer": "auto" } },
-        { "label": "Vulkan", "set": { "renderer": "vulkan" } },
-        { "label": "Software (SDL)", "set": { "renderer": "sdl" } }
-      ],
-      "defaults": { "renderer": "auto" }
-    },
-    {
       "id": "frame_pacing",
       "label": "Frame Pacing",
       "group": "Advanced",
@@ -436,39 +424,6 @@
         { "label": "Off", "set": { "gpu_boost": "off" } }
       ],
       "defaults": { "gpu_boost": "on" }
-    },
-    {
-      "id": "fast_loading",
-      "label": "Fast Loading",
-      "group": "Advanced",
-      "help": "Read the disc image at PC speed instead of PS2 DVD drive speed.",
-      "choices": [
-        { "label": "Off (Original Speed)", "set": { "fast_loading": "off" } },
-        { "label": "On", "set": { "fast_loading": "on" } }
-      ],
-      "defaults": { "fast_loading": "off" }
-    },
-    {
-      "id": "native_video",
-      "label": "Native MPEG-2 Video",
-      "group": "Advanced",
-      "help": "Decode FMVs natively to a progressive GPU texture; off uses software IPU emulation.",
-      "choices": [
-        { "label": "On", "set": { "native_video": "on" } },
-        { "label": "Off", "set": { "native_video": "off" } }
-      ],
-      "defaults": { "native_video": "on" }
-    },
-    {
-      "id": "vu_fast",
-      "label": "VU1 Fast Mode",
-      "group": "Advanced",
-      "help": "Skip unused VU1 flag updates for faster geometry processing; off is exact.",
-      "choices": [
-        { "label": "On", "set": { "vu_fast": "on" } },
-        { "label": "Off", "set": { "vu_fast": "off" } }
-      ],
-      "defaults": { "vu_fast": "on" }
     },
     {
       "id": "fps_counter",

@@ -28,6 +28,7 @@
 #include "ps2host/memory.h"
 #include "ps2host/native_video.h"
 #include "ps2host/run.h"
+#include "ps2host/settings.h"
 #include "ps2host/texture_pack.h"
 
 extern void F_0026B320(lifted::Context& c);
@@ -51,7 +52,7 @@ void FmvFieldKickOverride(lifted::Context& c) {
     // sprite kick entirely, while still signaling GIF DMA channel 2 completion
     // so AC2's DMAC2 handler (0x0026B470) pops voBuf and paces decoding at
     // 29.97 fps. Falls back to the emulated IPU + UV fix path when
-    // PS2HOST_NATIVE_VIDEO=0 or native_video=off.
+    // PS2HOST_NATIVE_VIDEO=0 is set.
     if (ps2host::SceMpegNativeActive()) {
         ps2host::DmaChannelEnded(2);
         return;
@@ -78,8 +79,9 @@ void RegisterGameOverrides() {
     // AC2 keeps its own lifted sceMpegDemuxPssRing (0x0028DF48) + callbacks to
     // feed SDR Core 0 PCM and viBuf -> DMA ch4, while sceMpegGetPicture drains
     // DMA ch4 directly into the native Mpeg2Decoder and presents progressive
-    // 640x448 YUV420 on the GPU. PS2HOST_NATIVE_VIDEO=0 or native_video=off
-    // delegates every hook back to the lifted original + emulated ipu.cpp.
+    // 640x448 YUV420 on the GPU. Always enabled for AC2 (PS2HOST_NATIVE_VIDEO=0
+    // delegates every hook back to the lifted original + emulated ipu.cpp).
+    ps2host::SessionSetting("native_video", "on");
     ps2host::RegisterSceMpegFunction("sceMpegInit", 0x0028EA78u);
     ps2host::RegisterSceMpegFunction("sceMpegCreate", 0x0028EAC8u);
     ps2host::RegisterSceMpegFunction("sceMpegDelete", 0x0028ED08u);
@@ -108,10 +110,20 @@ void RegisterGameOverrides() {
         ac2::sound::RegisterNativeSound();
     }
 
+    // Vulkan is the sole supported graphics backend for AC2 (ignores any legacy
+    // renderer= entry in pc_settings.ini; PS2HOST_RENDERER still overrides for tests).
+    ps2host::SessionSetting("renderer", "vulkan");
+
+    // Fast disc loading is always enabled for AC2 (skips PS2 DVD seek/read pacing
+    // in normal play; --virtual-time regression runs still keep console timing).
+    ps2host::SetFastLoadingDefault(true);
+    ps2host::SessionSetting("fast_loading", "on");
+
     // Compiled VU1 fast mode: drops dead MAC/STATUS flag tracking where no VU1
     // instruction can read it; checked byte-identical across all 47 mission frames
-    // (--vu-exact keeps exact flags).
+    // (--vu-exact keeps exact flags). Always enabled regardless of pc_settings.ini.
     ps2host::SetVuFastDefault(true);
+    ps2host::SessionSetting("vu_fast", "on");
 
     // Built-in HD texture pack mod: neural/edge-aware GPU upscaler (4x/2x) with
     // mipmaps and anisotropic filtering; Tab toggles in-game, custom packs override.

@@ -527,7 +527,7 @@ function renderTitle() {
   setText(utag, utext);
   utag.className = ucls;
 
-  const rr = findRow("renderer"), rel = isRelease();
+  const rel = isRelease();
   setText($("#t-asm-sub"), rel ? "Disc image setup" : "Disc image and build");
   setText($("#t-foot"), rel ? "Requires your own disc image · no game assets included" : "Build from your own disc · nothing is downloaded");
   const updAvail = u && u.status === "available" && u.latest_version;
@@ -540,7 +540,7 @@ function renderTitle() {
     `<tr><td>Disc image</td><td class="${d.status === "verified" ? "ok" : d.status === "missing" ? "warn" : "bad"}">${DISC_WORD[d.status] || esc(d.status)}</td></tr>` +
     `<tr><td>Region</td><td>${esc(d.region || "—")}</td></tr>` +
     `<tr><td>Native build</td><td class="${buildWord[1]}">${esc(buildWord[0])}</td></tr>` +
-    `<tr><td>Renderer</td><td>${esc((rr ? vlabel(rr) : S.settings.values.renderer ?? "auto").toUpperCase())}</td></tr>`);
+    `<tr><td>Renderer</td><td>VULKAN</td></tr>`);
 
   const pill = S.game_running ? ["Game running", "live"] : b.running ? ["Building", "warn"] : S.ready ? ["System ready", ""] : d.status !== "verified" ? ["Disc needed", "bad"] : [rel ? "Binary missing" : "Build needed", rel ? "bad" : "warn"];
   const p = $("#t-pill");

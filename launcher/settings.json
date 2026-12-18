@@ -666,48 +666,6 @@
    "title": "SYSTEM",
    "rows": [
     {
-     "key": "renderer",
-     "label": "Renderer",
-     "kind": "choice",
-     "values": [
-      "auto",
-      "vulkan",
-      "sdl"
-     ],
-     "labels": [
-      "Automatic",
-      "Vulkan",
-      "Software (SDL)"
-     ],
-     "default": "auto",
-     "help": "The graphics backend. Automatic tries Vulkan first; Software is slow and only for a GPU that can't run Vulkan.",
-     "platforms": [
-      "linux"
-     ]
-    },
-    {
-     "key": "renderer",
-     "label": "Renderer",
-     "kind": "choice",
-     "values": [
-      "auto",
-      "vulkan",
-      "d3d11",
-      "sdl"
-     ],
-     "labels": [
-      "Automatic",
-      "Vulkan",
-      "Direct3D 11",
-      "Software (SDL)"
-     ],
-     "default": "auto",
-     "help": "The graphics backend. Automatic tries Vulkan, then Direct3D 11; Software is slow and a last resort.",
-     "platforms": [
-      "windows"
-     ]
-    },
-    {
      "key": "fps_counter",
      "label": "FPS counter",
      "kind": "choice",
@@ -736,51 +694,6 @@
      ],
      "default": "off",
      "help": "With the FPS counter on, also shows how busy the CPU threads and GPU are."
-    },
-    {
-     "key": "fast_loading",
-     "label": "Fast loading",
-     "kind": "choice",
-     "values": [
-      "off",
-      "on"
-     ],
-     "labels": [
-      "Off",
-      "On"
-     ],
-     "default": "off",
-     "help": "Reads the disc as fast as the PC can instead of at a PS2 drive's speed. Off is the console's timing."
-    },
-    {
-     "key": "vu_fast",
-     "label": "VU1 fast mode",
-     "kind": "choice",
-     "values": [
-      "on",
-      "off"
-     ],
-     "labels": [
-      "On",
-      "Off"
-     ],
-     "default": "on",
-     "help": "Skips flag work no VU1 program reads. Checked identical across AC2's missions; off is exact and slower."
-    },
-    {
-     "key": "native_video",
-     "label": "Native MPEG-2 video",
-     "kind": "choice",
-     "values": [
-      "on",
-      "off"
-     ],
-     "labels": [
-      "On",
-      "Off"
-     ],
-     "default": "on",
-     "help": "Decodes FMVs natively to a progressive GPU texture instead of emulating the PS2 IPU and interlaced GS field uploads. Off falls back to software IPU emulation."
     },
     {
      "key": "refresh_lock",

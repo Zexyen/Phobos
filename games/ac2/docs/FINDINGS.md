@@ -259,7 +259,7 @@ AC2's FMV player (`F_00269500`) follows Sony PS2 SDK `mpegstr`:
   kick while signaling `DmaChannelEnded(2)` so AC2's DMAC2 handler
   (`0x0026B470`) pops `voBuf` and paces decoding at 29.97 fps, presenting full
   progressive `640x448` frames directly on the GPU.
-- A/B toggle: `PS2HOST_NATIVE_VIDEO=0` (or `native_video=off` in settings)
+- A/B toggle: `PS2HOST_NATIVE_VIDEO=0`
   reverts cleanly to emulated `ipu.cpp` + `FmvFieldKickOverride`;
   `PS2HOST_NATIVE_VIDEO_NEAREST=1` forces PS2-style nearest chroma for pixel
   comparison.

@@ -1379,9 +1379,6 @@ private:
                                 : (disc_.status == DiscStatus::kMissing || disc_.status == DiscStatus::kChecking)
                                       ? ui::kAmber
                                       : ui::kMars;
-        const ui::CatalogRow* rr = ui::FindCatalogRow("renderer");
-        const std::string ren_lbl = rr ? ui::ToUpper(ui::DisplaySettingLabel(*rr, ui::CurrentSettingValue(*rr, true)))
-                                       : "AUTO";
 
         struct StatRow {
             const char* k;
@@ -1397,7 +1394,7 @@ private:
             {"DISC IMAGE", DiscStatusWord(disc_.status), disc_col},
             {"REGION", disc_.region.empty() ? "-" : disc_.region, ui::kWhite},
             {"NATIVE BUILD", build_val, build_col},
-            {"RENDERER", ren_lbl, ui::kWhite},
+            {"RENDERER", "VULKAN", ui::kWhite},
         };
         const int stat_k_px = Px(17);
         const int stat_v_px = Px(13);
