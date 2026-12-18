@@ -33,10 +33,11 @@
  *      vignette (F_001FEAE0 / F_001FECA0) fill the full widescreen canvas.
  *    - MENU LAYOUT = EXTENDED (default) extends 3-slice/5-slice top header and
  *      bottom footer bars edge-to-edge (preserving 1:1 caps) via F_001B57D0 /
- *      F_001B6580 / F_001B6ED8, anchors Garage / Assembly / Shop / Color /
- *      Depository side panels and off-center 3D part previews to the edges
- *      whenever the 3D AC (F_001DFCB0) or 3D part preview is active, and keeps
- *      modal popups and centered multi-column forms intact.
+ *      F_001B6580 / F_001B6ED8, anchors Garage / Assembly / Color side panels
+ *      and left-sidecar 3D previews to the edges whenever the 3D AC
+ *      (F_001DFCB0) or left-column preview is active, and keeps Shop /
+ *      Depository panels (F_00216948), split footers, modal popups, and
+ *      centered multi-column forms intact.
  *    - MENU LAYOUT = CENTERED keeps all menu panels in the 4:3 safe area while
  *      still stretching the 3D hangar/tunnel and backdrop vignette full-width.
  */
@@ -71,9 +72,12 @@ extern void F_00248778(lifted::Context& c);
 extern void F_002425B0(lifted::Context& c);
 extern void F_00242ED8(lifted::Context& c);
 extern void F_001EC3A0(lifted::Context& c);
+extern void F_001ED288(lifted::Context& c);
+extern void F_001ED3C0(lifted::Context& c);
 extern void F_001B57D0(lifted::Context& c);
 extern void F_001B6580(lifted::Context& c);
 extern void F_001B6ED8(lifted::Context& c);
+extern void F_001B9EE8(lifted::Context& c);
 extern void F_001FEAE0(lifted::Context& c);
 extern void F_001FECA0(lifted::Context& c);
 extern void F_001DFCB0(lifted::Context& c);
@@ -180,14 +184,18 @@ constexpr u32 kAddrSubMenuGifSend = 0x00248778u;
 constexpr u32 kAddrSubMenu3DDraw = 0x002425B0u;
 constexpr u32 kAddrSubMenu3DSubmit = 0x00242ED8u;
 constexpr u32 kAddrMenuFrameStart = 0x001EC3A0u;
+constexpr u32 kAddrMenuVifKick2 = 0x001ED288u;
+constexpr u32 kAddrMenuVifKick1 = 0x001ED3C0u;
 constexpr u32 kAddrMenuWin3Slice = 0x001B57D0u;
 constexpr u32 kAddrMenuWinBorder = 0x001B6580u;
 constexpr u32 kAddrMenuWinAlt = 0x001B6ED8u;
+constexpr u32 kAddrMenuStringDraw = 0x001B9EE8u;
 constexpr u32 kAddrMenuVignette1 = 0x001FEAE0u;
 constexpr u32 kAddrMenuVignette2 = 0x001FECA0u;
 constexpr u32 kAddrMenuAcDraw = 0x001DFCB0u;
 constexpr u32 kMenuDmaStateAddr = 0x003F8650u;
 constexpr u32 kMenuWinTableAddr = 0x01D1DA00u;
+constexpr u32 kMenuTextCursorXAddr = 0x01D1DC30u;
 
 constexpr u32 kAddrHudVs = 0x00115250u;
 constexpr u32 kAddrHudVsShared = 0x001153F0u;
@@ -285,6 +293,7 @@ float g_proj_applied_sx = 1.0f;
 float g_proj_applied_sy = 1.0f;
 
 bool g_menu_proj_valid = false;
+bool g_menu_proj_edge_anchor = false;
 float g_menu_proj_base_m00 = 0.0f;
 float g_menu_proj_base_m11 = 0.0f;
 float g_menu_proj_base_cx = 2048.0f;
@@ -295,7 +304,7 @@ float g_menu_proj_applied_sy = 1.0f;
 int g_submenu_3d_depth = 0;
 
 bool MenuExtendedEnabled();
-float PlaceMenuProjX(float cx, float sx);
+float PlaceMenuProjX(float cx, float sx, bool edge_anchor);
 bool g_last_menu_extended = true;
 
 void ApplyLiveMainProjection(const AspectScale& s) {
@@ -311,7 +320,7 @@ void ApplyLiveMainProjection(const AspectScale& s) {
          MenuExtendedEnabled() != g_last_menu_extended)) {
         mem.Write(kMenuProjMatrix + 0x00u, FloatToBits(g_menu_proj_base_m00 * s.sx), 4);
         mem.Write(kMenuProjMatrix + 0x14u, FloatToBits(g_menu_proj_base_m11 * s.sy), 4);
-        const float cx = PlaceMenuProjX(g_menu_proj_base_cx, s.sx);
+        const float cx = PlaceMenuProjX(g_menu_proj_base_cx, s.sx, g_menu_proj_edge_anchor);
         const float cy = 2048.0f + (g_menu_proj_base_cy - 2048.0f) * s.sy;
         mem.Write(kMenuProjMatrix + 0x20u, FloatToBits(cx), 4);
         mem.Write(kMenuProjMatrix + 0x24u, FloatToBits(cy), 4);
@@ -459,8 +468,9 @@ enum class MenuSpanKind {
     kExtendBar,    // 3-slice / 5-slice header or footer bar extended across widescreen
     kAnchorLeft,   // Top-left title badge
     kAnchorRight,  // Top-right badge
-    kAnchorCentre, // Centered modal dialog box
+    kAnchorCentre, // Centered modal dialog box or split footer box
     kBodyBox,      // Body panel (left/right anchored on 3D AC hangar screens, else centered)
+    kTextSpan,     // Complete menu string drawn via F_001B9EE8 (anchors whole string together)
 };
 
 struct MenuPacketSpan {
@@ -470,6 +480,8 @@ struct MenuPacketSpan {
     int mid_x0_gs = kCenterXGs;
     int mid_x1_gs = kCenterXGs;
     Anchor body_anchor = Anchor::kCentre;
+    float text_x0 = 0.0f;
+    float text_x1 = 0.0f;
 };
 
 struct MenuRect {
@@ -482,6 +494,7 @@ struct MenuRect {
 struct MenuFrameState {
     bool has_ac_3d = false;
     bool has_full_footer = false;
+    bool menu_extended = true;
     std::vector<MenuPacketSpan> spans;
     std::vector<MenuRect> modal_rects;
 
@@ -509,11 +522,17 @@ struct MenuFrameState {
     }
 };
 
-MenuFrameState g_menu_frame;
+// EE thread builds g_menu_frame_ee during the frame and publishes an immutable
+// snapshot into g_menu_frame_vif via ps2host::Vif1Run right before each menu
+// VIF1 DMA kick (F_001ED3C0 / F_001ED288), so Path2MenuFilter on the async
+// VIF1 worker thread never races with MenuFrameStartOverride or next-frame
+// draws.
+MenuFrameState g_menu_frame_ee;
+MenuFrameState g_menu_frame_vif;
 
-float PlaceMenuProjX(float cx, float sx) {
+float PlaceMenuProjX(float cx, float sx, bool edge_anchor) {
     if (std::fabs(cx - 2048.0f) <= 0.5f) return cx;
-    if (MenuExtendedEnabled() && sx < 1.0f) {
+    if (edge_anchor && MenuExtendedEnabled() && sx < 1.0f) {
         if (cx < 2040.0f) {
             // Left-side 3D part preview box: anchor left.
             return 1728.0f + (cx - 1728.0f) * sx;
@@ -719,7 +738,7 @@ void TransformPrimitiveBatch(const std::vector<VertexRef>& verts,
     // proportions anchored to left/right edges while the center bar and top/bottom
     // border lines bridge seamlessly across the entire widescreen canvas.
     if (scope.menu_span && scope.menu_span->kind == MenuSpanKind::kExtendBar &&
-        MenuExtendedEnabled() && scale.sx < 1.0f) {
+        g_menu_frame_vif.menu_extended && scale.sx < 1.0f) {
         const int mid0 = scope.menu_span->mid_x0_gs;
         const int mid1 = scope.menu_span->mid_x1_gs;
         const int mid_c = (mid0 + mid1) / 2;
@@ -753,33 +772,43 @@ void TransformPrimitiveBatch(const std::vector<VertexRef>& verts,
     if (!is_fullscreen_clear) {
         if (scope.is_path2_menu) {
             anchor = Anchor::kCentre;
-            if (MenuExtendedEnabled() && scale.sx < 1.0f) {
+            if (g_menu_frame_vif.menu_extended && scale.sx < 1.0f) {
+                auto anchor_for_box = [&](float bx0, float bx1, float by0, float by1) -> Anchor {
+                    const float cx_px = 0.5f * (bx0 + bx1);
+                    const float cy_px = 0.5f * (by0 + by1);
+                    if (by1 <= 24.0f) {
+                        // Top header bar: left title badge vs right button prompts.
+                        return (cx_px < 280.0f) ? Anchor::kLeft : Anchor::kRight;
+                    }
+                    if (by0 >= 192.0f && g_menu_frame_vif.has_full_footer) {
+                        // Description text inside extended full-width footer bar.
+                        return Anchor::kLeft;
+                    }
+                    if (g_menu_frame_vif.InsideModal(cx_px, cy_px)) {
+                        return Anchor::kCentre;
+                    }
+                    if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= 194.0f) {
+                        // Split-column Garage / Assembly / Color hangar screens.
+                        if (bx1 <= 312.0f) return Anchor::kLeft;
+                        if (bx0 >= 312.0f) return Anchor::kRight;
+                        return Anchor::kCentre;
+                    }
+                    return Anchor::kCentre;
+                };
                 if (scope.menu_span) {
                     switch (scope.menu_span->kind) {
                         case MenuSpanKind::kAnchorLeft: anchor = Anchor::kLeft; break;
                         case MenuSpanKind::kAnchorRight: anchor = Anchor::kRight; break;
                         case MenuSpanKind::kBodyBox:
-                            anchor = g_menu_frame.has_ac_3d ? scope.menu_span->body_anchor : Anchor::kCentre;
+                            anchor = g_menu_frame_vif.has_ac_3d ? scope.menu_span->body_anchor : Anchor::kCentre;
+                            break;
+                        case MenuSpanKind::kTextSpan:
+                            anchor = anchor_for_box(scope.menu_span->text_x0, scope.menu_span->text_x1, sy0, sy1);
                             break;
                         default: anchor = Anchor::kCentre; break;
                     }
                 } else {
-                    const float cx_px = 0.5f * (sx0 + sx1);
-                    const float cy_px = 0.5f * (sy0 + sy1);
-                    if (sy1 <= 24.0f) {
-                        // Top header bar: left title badge vs right button prompts.
-                        anchor = (cx_px < 280.0f) ? Anchor::kLeft : Anchor::kRight;
-                    } else if (sy0 >= 192.0f && g_menu_frame.has_full_footer) {
-                        // Description text inside extended full-width footer bar.
-                        anchor = Anchor::kLeft;
-                    } else if (g_menu_frame.InsideModal(cx_px, cy_px)) {
-                        anchor = Anchor::kCentre;
-                    } else if (g_menu_frame.has_ac_3d && sy0 >= 22.0f && sy1 <= 194.0f) {
-                        // Split-column Garage / Assembly / Shop / Color / Depository screens.
-                        if (sx1 <= 312.0f) anchor = Anchor::kLeft;
-                        else if (sx0 >= 312.0f) anchor = Anchor::kRight;
-                        else anchor = Anchor::kCentre;
-                    }
+                    anchor = anchor_for_box(sx0, sx1, sy0, sy1);
                 }
             }
         } else {
@@ -934,7 +963,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
                                 Anchor a = scope.id.known() ? ps2host::hud::AnchorOf(scope.id) : Anchor::kCentre;
                                 if (scope.is_path2_menu) {
                                     a = Anchor::kCentre;
-                                    if (MenuExtendedEnabled() && g_menu_frame.has_ac_3d && scale.sx < 1.0f) {
+                                    if (g_menu_frame_vif.menu_extended && g_menu_frame_vif.has_ac_3d && scale.sx < 1.0f) {
                                         const int scax0 = int(val & 0x7FFu);
                                         const int scax1 = int((val >> 16) & 0x7FFu);
                                         if (scax1 <= 312) a = Anchor::kLeft;
@@ -1039,11 +1068,19 @@ void MenuViewScreenMatrixOverride(lifted::Context& c) {
     const float cy = BitsToFloat(c.f[16]);
 
     const u32 ra = u32(c.r[31]);
-    if ((ra >= 0x001C53B0u && ra < 0x001C5700u) ||
-        (ra >= 0x001D9DA0u && ra < 0x001DA700u) ||
-        (ra >= 0x00216948u && ra < 0x00216C60u)) {
-        g_menu_frame.has_ac_3d = true;
+    // F_001C53B0 (Assembly) and F_001D9DA0/F_001DA448 (left sidecar previews)
+    // render in fixed left-column boxes alongside the 3D AC. F_00216948 (Shop
+    // Buy / Sell / Depository) renders a standalone 3D part preview whose box
+    // (x=286..560) and stats straddle screen center and slide across center on
+    // SPEC view, so keep F_00216948 and its panels centered together.
+    const bool is_left_preview =
+        (ra >= 0x001C53B0u && ra < 0x001C5700u) ||
+        (ra >= 0x001D9DA0u && ra < 0x001DA700u);
+    const bool is_shop_preview = (ra >= 0x00216948u && ra < 0x00216C60u);
+    if (is_left_preview) {
+        g_menu_frame_ee.has_ac_3d = true;
     }
+    const bool edge_anchor = !is_shop_preview;
 
     const AspectScale s = CurrentAspectScale();
     if (dst == kMenuProjMatrix) {
@@ -1051,6 +1088,7 @@ void MenuViewScreenMatrixOverride(lifted::Context& c) {
         g_menu_proj_base_m11 = cz * ay;
         g_menu_proj_base_cx = cx;
         g_menu_proj_base_cy = cy;
+        g_menu_proj_edge_anchor = edge_anchor;
         g_menu_proj_valid = true;
         g_menu_proj_applied_sx = s.sx;
         g_menu_proj_applied_sy = s.sy;
@@ -1063,7 +1101,7 @@ void MenuViewScreenMatrixOverride(lifted::Context& c) {
         // Scale off-center 3D viewport centers (part preview box, right-side AC)
         // to stay aligned with either extended or centered 2D menu frames.
         if (std::fabs(cx - 2048.0f) > 0.5f) {
-            c.f[15] = FloatToBits(PlaceMenuProjX(cx, s.sx));
+            c.f[15] = FloatToBits(PlaceMenuProjX(cx, s.sx, edge_anchor));
         }
         if (std::fabs(cy - 2048.0f) > 0.5f) {
             c.f[16] = FloatToBits(2048.0f + (cy - 2048.0f) * s.sy);
@@ -1516,8 +1554,31 @@ void MenuGifRegOverride(lifted::Context& c) {
     F_00232440(c);
 }
 
+void PublishMenuFrameToVif() {
+    g_menu_frame_ee.menu_extended = MenuExtendedEnabled();
+    ps2host::Vif1Run([snap = g_menu_frame_ee]() mutable {
+        g_menu_frame_vif = std::move(snap);
+    });
+}
+
+void MenuVifKick1Override(lifted::Context& c) {
+    PublishMenuFrameToVif();
+    F_001ED3C0(c);
+}
+
+void MenuVifKick2Override(lifted::Context& c) {
+    PublishMenuFrameToVif();
+    F_001ED288(c);
+}
+
 void MenuFrameStartOverride(lifted::Context& c) {
-    g_menu_frame.Reset();
+    g_menu_frame_ee.Reset();
+    const bool ext = MenuExtendedEnabled();
+    g_menu_frame_ee.menu_extended = ext;
+    ps2host::Vif1Run([ext] {
+        g_menu_frame_vif.Reset();
+        g_menu_frame_vif.menu_extended = ext;
+    });
     WidescreenOnFrame();
     F_001EC3A0(c);
 }
@@ -1566,7 +1627,11 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
     if (y0 >= 188.0f && full_x0 <= 64.0f && full_x1 >= 576.0f) {
         // Full-width bottom footer / description bar.
         sp.kind = MenuSpanKind::kExtendBar;
-        g_menu_frame.has_full_footer = true;
+        g_menu_frame_ee.has_full_footer = true;
+    } else if (y0 >= 188.0f) {
+        // Split bottom footer (e.g. description + Credits boxes): stay centered
+        // together with footer text so side-by-side footer boxes never detach.
+        sp.kind = MenuSpanKind::kAnchorCentre;
     } else if (y1 <= 24.0f) {
         // Top header row: left title badge, extending middle bar, or right badge.
         if (full_x0 <= 280.0f && full_x1 >= 320.0f) {
@@ -1581,7 +1646,7 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
     } else if (full_x0 < 280.0f && full_x1 > 360.0f) {
         // Centered modal popup / wide form panel crossing screen center.
         sp.kind = MenuSpanKind::kAnchorCentre;
-        g_menu_frame.modal_rects.push_back(MenuRect{full_x0, y0, full_x1, y1});
+        g_menu_frame_ee.modal_rects.push_back(MenuRect{full_x0, y0, full_x1, y1});
     } else {
         // Left or right body panel: anchors cleanly outward on 3D AC hangar screens.
         sp.kind = MenuSpanKind::kBodyBox;
@@ -1589,29 +1654,50 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
         else if (full_x0 >= 312.0f) sp.body_anchor = Anchor::kRight;
         else sp.body_anchor = Anchor::kCentre;
     }
-    g_menu_frame.spans.push_back(sp);
+    g_menu_frame_ee.spans.push_back(sp);
 }
 
 void MenuWin3SliceOverride(lifted::Context& c) { RecordMenuWindowDraw(c, F_001B57D0); }
 void MenuWinBorderOverride(lifted::Context& c) { RecordMenuWindowDraw(c, F_001B6580); }
 void MenuWinAltOverride(lifted::Context& c) { RecordMenuWindowDraw(c, F_001B6ED8); }
 
+void MenuStringDrawOverride(lifted::Context& c) {
+    // F_001B9EE8 emits one VIF1 packet per glyph via F_001B9228. Record the
+    // full string's horizontal extent [start_x, end_x] as one span so glyphs
+    // belonging to a single label are never split across different anchors.
+    const u32 arg_ptr = u32(c.r[4]);
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const float start_x = (arg_ptr != 0u) ? BitsToFloat(u32(mem.Read(arg_ptr, 4))) : 0.0f;
+    const u32 lo = MenuSpriteWritePtr();
+    F_001B9EE8(c);
+    const u32 hi = MenuSpriteWritePtr();
+    if (arg_ptr == 0u || hi <= lo) return;
+    const float end_x = BitsToFloat(u32(mem.Read(kMenuTextCursorXAddr, 4)));
+    MenuPacketSpan sp;
+    sp.lo = lo;
+    sp.hi = hi;
+    sp.kind = MenuSpanKind::kTextSpan;
+    sp.text_x0 = std::min(start_x, end_x);
+    sp.text_x1 = std::max(start_x, end_x);
+    g_menu_frame_ee.spans.push_back(sp);
+}
+
 void MenuVignette1Override(lifted::Context& c) {
     const u32 lo = MenuSpriteWritePtr();
     F_001FEAE0(c);
     const u32 hi = MenuSpriteWritePtr();
-    if (hi > lo) g_menu_frame.spans.push_back(MenuPacketSpan{lo, hi, MenuSpanKind::kStretch});
+    if (hi > lo) g_menu_frame_ee.spans.push_back(MenuPacketSpan{lo, hi, MenuSpanKind::kStretch});
 }
 
 void MenuVignette2Override(lifted::Context& c) {
     const u32 lo = MenuSpriteWritePtr();
     F_001FECA0(c);
     const u32 hi = MenuSpriteWritePtr();
-    if (hi > lo) g_menu_frame.spans.push_back(MenuPacketSpan{lo, hi, MenuSpanKind::kStretch});
+    if (hi > lo) g_menu_frame_ee.spans.push_back(MenuPacketSpan{lo, hi, MenuSpanKind::kStretch});
 }
 
 void MenuAcDrawOverride(lifted::Context& c) {
-    g_menu_frame.has_ac_3d = true;
+    g_menu_frame_ee.has_ac_3d = true;
     F_001DFCB0(c);
 }
 
@@ -1635,7 +1721,7 @@ void Path2MenuFilter(u32* words, u32 count, u32 from) {
     p2_scope.id.cell[1] = '?';
     p2_scope.id.cell[2] = 0;
     p2_scope.is_path2_menu = true;
-    p2_scope.menu_span = g_menu_frame.spans.empty() ? nullptr : g_menu_frame.FindSpan(from);
+    p2_scope.menu_span = g_menu_frame_vif.spans.empty() ? nullptr : g_menu_frame_vif.FindSpan(from);
     RewriteGifStream(words, count, s, p2_scope);
 }
 
@@ -1719,9 +1805,12 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrSubMenu3DSubmit, SubMenu3DSubmitOverride, "AC2 widescreen submenu 3D AC submit");
     ps2host::Override(kAddrSubMenuGifSend, SubMenuGifSendOverride, "AC2 widescreen submenu 2D GIF PATH3 rewrite");
     ps2host::Override(kAddrMenuFrameStart, MenuFrameStartOverride, "AC2 widescreen menu frame start");
+    ps2host::Override(kAddrMenuVifKick1, MenuVifKick1Override, "AC2 widescreen menu VIF1 kick 1 snapshot");
+    ps2host::Override(kAddrMenuVifKick2, MenuVifKick2Override, "AC2 widescreen menu VIF1 kick 2 snapshot");
     ps2host::Override(kAddrMenuWin3Slice, MenuWin3SliceOverride, "AC2 widescreen menu 3-slice window");
     ps2host::Override(kAddrMenuWinBorder, MenuWinBorderOverride, "AC2 widescreen menu bordered window");
     ps2host::Override(kAddrMenuWinAlt, MenuWinAltOverride, "AC2 widescreen menu alt window");
+    ps2host::Override(kAddrMenuStringDraw, MenuStringDrawOverride, "AC2 widescreen menu string span grouping");
     ps2host::Override(kAddrMenuVignette1, MenuVignette1Override, "AC2 widescreen menu backdrop vignette");
     ps2host::Override(kAddrMenuVignette2, MenuVignette2Override, "AC2 widescreen menu clipped backdrop vignette");
     ps2host::Override(kAddrMenuAcDraw, MenuAcDrawOverride, "AC2 widescreen garage 3D AC detection");
