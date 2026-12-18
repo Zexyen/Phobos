@@ -600,7 +600,7 @@ void NotifyMenuKeysChanged(const ps2host::bindings::Table& menu_keys) {
     }
 }
 
-void UpdateButtonPrompts(const ps2host::bindings::Table& menu_keys) {
+PromptStyle CurrentPromptStyle() {
     const PromptMode mode = CurrentPromptMode();
 
     u64 dbc_frame = 0;
@@ -638,8 +638,11 @@ void UpdateButtonPrompts(const ps2host::bindings::Table& menu_keys) {
         }
     }
 
-    const PromptStyle desired =
-        ResolvePromptStyle(mode, last_device, has_controller, connected_style, ps2host::WindowOpen());
+    return ResolvePromptStyle(mode, last_device, has_controller, connected_style, ps2host::WindowOpen());
+}
+
+void UpdateButtonPrompts(const ps2host::bindings::Table& menu_keys) {
+    const PromptStyle desired = CurrentPromptStyle();
 
     const bool keys_changed =
         desired == PromptStyle::kKeyboard && (!g_applied_has_keys || !ps2host::bindings::Same(g_applied_menu_keys, menu_keys));

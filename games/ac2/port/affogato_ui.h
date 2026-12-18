@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 
+#include "prompts.h"
 #include "ps2host/run.h"
 #include "ps2rt/types.h"
 
@@ -50,10 +51,15 @@ constexpr Rgba kOk        = {76, 255, 138, 255};
 constexpr Rgba kDarkText  = {2, 16, 24, 255};
 constexpr Rgba kWell      = {2, 10, 18, 215};
 constexpr Rgba kWhite     = {255, 255, 255, 255};
-constexpr Rgba kGlyphBg   = {11, 26, 40, 255};
-constexpr Rgba kGlyphX    = {90, 176, 255, 255};
-constexpr Rgba kGlyphO    = {255, 75, 92, 255};
-constexpr Rgba kGlyphTri  = {63, 224, 154, 255};
+constexpr Rgba kGlyphBg     = {11, 26, 40, 255};
+constexpr Rgba kGlyphLip    = {24, 92, 122, 255};
+constexpr Rgba kGlyphX      = {90, 176, 255, 255};
+constexpr Rgba kGlyphO      = {255, 75, 92, 255};
+constexpr Rgba kGlyphTri    = {63, 224, 154, 255};
+constexpr Rgba kGlyphXboxA  = {92, 224, 96, 255};
+constexpr Rgba kGlyphXboxB  = {248, 92, 92, 255};
+constexpr Rgba kGlyphXboxY  = {248, 214, 72, 255};
+constexpr Rgba kGlyphSwitch = {246, 250, 255, 255};
 
 constexpr Rgba WithAlpha(Rgba c, u8 a) { return {c.r, c.g, c.b, a}; }
 
@@ -545,9 +551,25 @@ void DrawTunnelRings(Canvas& cv, float phase);
 /* Cached static backdrop (space + rays + static hex rings), used by the F9 panel. */
 const std::vector<u32>& GetStaticBackdrop(int w, int h);
 
+enum class HintAction : u8 { kSelect, kBack, kDefault };
+
+struct FooterHintItem {
+    HintAction action;
+    const char* label;
+};
+
+const char* ShoulderHintLabel(PromptStyle style, bool right);
+const char* FooterHintGlyphLabel(PromptStyle style, HintAction action);
+
 void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& crumb_bold, float s);
-void DrawShoulderGlyph(Canvas& cv, const RectF& r, const char* label, float s);
-void DrawFooterGlyph(Canvas& cv, float cx, float cy, float radius, char kind, float s);
+void DrawShoulderGlyph(Canvas& cv, const RectF& r, PromptStyle style, bool right, float s);
+float MeasureFooterGlyphWidth(PromptStyle style, HintAction action, float s);
+void DrawFooterGlyph(Canvas& cv, float x, float cy, float glyph_w, float glyph_h, PromptStyle style, HintAction action,
+                     float s);
+std::vector<RectF> LayoutFooterHints(const RectF& foot, PromptStyle style, const std::vector<FooterHintItem>& items,
+                                     float s);
+std::vector<RectF> DrawFooterHints(Canvas& cv, const RectF& foot, PromptStyle style,
+                                   const std::vector<FooterHintItem>& items, float s);
 void DrawAmberArrow(Canvas& cv, float cx, float cy, float s, bool right, bool bright);
 void DrawAspectMini(Canvas& cv, float x, float y, float w, float h, const std::string& val, const std::string& label,
                     float s);
@@ -653,7 +675,8 @@ enum NavInput : int {
 
 std::array<bool, kNavInputs> ReadNavInputs();
 
-SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs);
+SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs,
+                                     PromptStyle style = PromptStyle::kPlayStation);
 /* Renders the SYSTEM settings UI onto an already-prepared backdrop Canvas (w x h). */
 void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_mode, SettingsLayout* out_layout = nullptr);
 /* Handles keyboard/pad/mouse input for the SYSTEM settings UI.

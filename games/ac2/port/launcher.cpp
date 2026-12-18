@@ -31,6 +31,7 @@
 
 #include "affogato_ui.h"
 #include "github_updater.h"
+#include "prompts.h"
 
 #include "ps2host/disc.h"
 #include "ps2host/platform.h"
@@ -869,6 +870,18 @@ private:
             return;
         }
 
+        if (has_mouse && (m_pressed != 0 || m_wheel != 0.0f)) {
+            NotifyKeyboardMouseActivity();
+        }
+
+        auto back_hint_rect = []() -> ui::RectF {
+            const ui::RectF foot{36.0f, 672.0f, 1208.0f, 30.0f};
+            const auto rects = ui::LayoutFooterHints(
+                foot, CurrentPromptStyle(),
+                {{ui::HintAction::kSelect, "SELECT"}, {ui::HintAction::kBack, "BACK"}}, 1.0f);
+            return rects[1];
+        };
+
         if (screen_ == Screen::kTitle) {
             constexpr int kTitleItems = 6;
             if (repeated[ui::kUp]) {
@@ -913,7 +926,7 @@ private:
             if (edge[ui::kAccept]) ActivateSetupItem(setup_sel_);
 
             if (has_mouse) {
-                const ui::RectF back_btn{1148.0f, 672.0f, 96.0f, 30.0f};
+                const ui::RectF back_btn = back_hint_rect();
                 if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
                     ShowScreen(Screen::kTitle);
                     return;
@@ -946,7 +959,7 @@ private:
             }
 
             if (has_mouse) {
-                const ui::RectF back_btn{1148.0f, 672.0f, 96.0f, 30.0f};
+                const ui::RectF back_btn = back_hint_rect();
                 if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
                     ShowScreen(Screen::kTitle);
                     return;
@@ -985,7 +998,7 @@ private:
             if (edge[ui::kAccept]) ActivateUpdateItem(update_sel_);
 
             if (has_mouse) {
-                const ui::RectF back_btn{1148.0f, 672.0f, 96.0f, 30.0f};
+                const ui::RectF back_btn = back_hint_rect();
                 if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
                     if (update_installing_) {
                         update_cancel_.store(true);
@@ -1225,22 +1238,13 @@ private:
         const auto S = [&](float v) { return v * s; };
         const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
         const ui::RectF foot{S(36.0f), S(672.0f), S(1208.0f), S(30.0f)};
+        std::vector<ui::FooterHintItem> items = {{ui::HintAction::kSelect, "SELECT"}};
+        if (show_back) items.push_back({ui::HintAction::kBack, "BACK"});
+        const std::vector<ui::RectF> rects = ui::DrawFooterHints(cv, foot, CurrentPromptStyle(), items, s);
+        const float left_max_w =
+            rects.empty() ? S(860.0f) : std::max(S(160.0f), rects.front().x - foot.x - S(20.0f));
         ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(15), S(0.6f), left_text, foot.x, foot.y, foot.h, ui::kMute,
-                              S(860.0f));
-        const float gr = S(11.0f);
-        const float gcy = foot.y + foot.h * 0.5f;
-        const int hint_px = Px(13);
-        auto draw_hint = [&](float rx, char glyph, const char* label) {
-            ui::DrawFooterGlyph(cv, rx + gr, gcy, gr, glyph, s);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, hint_px, S(1.4f), label, rx + gr * 2.0f + S(8.0f), foot.y,
-                                  foot.h, ui::kIce);
-        };
-        if (show_back) {
-            draw_hint(S(1038.0f), 'x', "SELECT");
-            draw_hint(S(1152.0f), 'o', "BACK");
-        } else {
-            draw_hint(S(1134.0f), 'x', "SELECT");
-        }
+                              left_max_w);
     }
 
     void RenderTitle(ui::Canvas& cv, float s, bool blink_on) {

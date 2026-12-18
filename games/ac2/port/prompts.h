@@ -72,11 +72,16 @@ std::string FormatKeyAssignKeyLabel(int vk);
    [12..13] L3/R3. */
 std::vector<std::string> BuildKeyAssignLabels(PromptStyle style, const ps2host::bindings::Table& menu_keys);
 
-/* Called from controls.cpp when the user interacts via keyboard/mouse or a
-   controller, or rebinds menu keys in PC Settings. */
+/* Called from controls.cpp, launcher.cpp, and settings_panel.cpp when the user
+   interacts via keyboard/mouse or a controller, or rebinds menu keys. */
 void NotifyKeyboardMouseActivity();
 void NotifyControllerActivity(const ps2host::HostPadState& pad);
 void NotifyMenuKeysChanged(const ps2host::bindings::Table& menu_keys);
+
+/* Resolves the active visual button prompt style from the "button_prompts"
+   setting, recent input device activity, and connected controllers. Safe to
+   call from the native launcher, in-game F9 settings panel, and in-game HUD. */
+PromptStyle CurrentPromptStyle();
 
 /* Updates the active button atlas override and Key Assign strings if the
    effective prompt style or keyboard bindings changed. Safe to call once per
