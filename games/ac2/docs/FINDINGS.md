@@ -152,11 +152,18 @@ per iteration (`games/ac2/port/high_fps.cpp`).
   whose current 4x4 matrix sits at `bone+0x40`. Active particles and
   projectiles live in `0x003C1780` (count `*(gp+0xFFFFB354)`) with world
   positions at `+0x80` and `+0x60`.
-- Deferring the terrain VIF1 kick (`F_0010E1B0` at `0x001084A8`) and dynamic
-  object build (`F_0012B5D0` at `0x00108ADC`) until `F_0012B600` ensures
-  collision (`F_0014F260`) always reads canonical RAM, every 3D pass uses the
-  same interpolation factor `t`, and canonical RAM is restored right after
-  `F_0012B600` before the event VM runs.
+- Deferring the primary VIF1 build (`F_0012CA78` at `0x00108494`, which copies
+  `bone+0x40` -> `bone+0x00` and builds the VIF1 chain for terrain, enemies,
+  ACs, and all 6 AC part tables `0x002CE400..0x002CF5FF`, then kicks via
+  `F_0010E1B0`) and dynamic object build (`F_0012B5D0` at `0x00108ADC`) until
+  `F_0012B600` ensures collision (`F_0014F260`) always reads canonical RAM,
+  every 3D pass (including ACs, AC parts, and enemies) renders from
+  interpolated `bone+0x00` at the same factor `t`, and canonical RAM is
+  restored right after `F_0012B600` before the event VM runs. Non-step message
+  box rendering (`HighFpsOnMsgRender`) dispatches `0x00199098` / `0x00198D80`
+  through `lifted::Call` so `widescreen.cpp`'s `MsgBoxDrawOverride` and
+  `MsgTextDrawOverride` (aspect scaling + `/255` ST UV fix) apply identically
+  on step and non-step frames.
 
 ## VU0 and VU1 Microcode
 
