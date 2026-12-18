@@ -41,6 +41,25 @@ The port runs its own version of all four (`port/sound`).
   SPU2. Set `AC2_SOUND_SPU2=1` to run the same native driver through `libsd`
   and the emulated SPU2 (`PS2HOST_SD_LOG=<file>` + `engine/tools/sdlogdiff.py`),
   or `AC2_SOUND_VM=1` to run the original IOP modules in the interpreter.
+- 3D spatial / surround audio (`port/spatial_audio.cpp`, `port/sound/spatial.cpp`):
+  - AC2 manages 63 active SE slots at `0x003E6B90` (stride `0x80`): `+0x00`
+    active flag, `+0x01` mode (`0` = 2D/finished one-shot, `1` = 3D one-shot,
+    `2` = 3D tracked, `0x64` = fade-out), `+0x04` live `vec3*` position pointer
+    (or `slot+0x10` for inline static positions), `+0x08` max rolloff distance,
+    `+0x10` inline `vec3`, `+0x36` SE handle ID (`0..62` == slot index, sent as
+    the Sony `FD` message ID so `syn::Voice::id` maps 1:1 to the EE SE slot).
+  - `F_00197EF8` allocates/starts SEs (reading request struct `*(gp-0x409C)`),
+    `F_001985B8` starts 2D/UI SEs, `F_001979F0` updates tracked 3D SEs each
+    frame via `F_0019F360` (distance attenuation, clamped `[20..108]` stereo
+    pan, Doppler pitch bend), `F_00198A90` updates explicit slot positions,
+    `F_00198708` / `F_00197E80` stop slots, and `F_001AA700` aggregates stage
+    3D ambient point emitters (`0x01D09B20`, stride `0x20`).
+  - AC2 world coordinates are right-handed Y-down (`+X` right, `+Y` down, `+Z`
+    forward); converting `(x, y, z) -> (x, -y, -z)` maps directly into Steam
+    Audio's right-handed Y-up space (`+X` right, `+Y` up, `-Z` ahead). Read-only
+    EE hooks feed live 3D positions and camera listener pose into Steam Audio
+    (`libphonon`, loaded dynamically) for Headphones (3D HRTF), 5.1 Surround,
+    and 7.1 Surround while keeping Stereo (Original) bit-exact.
 
 ## Camera and Controls
 

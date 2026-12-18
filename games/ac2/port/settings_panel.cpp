@@ -26,6 +26,7 @@
 #include "controls.h"
 #include "launcher_sfx.h"
 #include "prompts.h"
+#include "sound/spatial.h"
 #include "widescreen.h"
 
 #include "ps2host/bindings.h"
@@ -917,9 +918,11 @@ std::string CurrentSettingValue(const CatalogRow& r, bool launcher_mode) {
         if (k == "hd_texture_scale") return ps2host::texture_pack::UpscaleScale() == 2u ? "2x" : "4x";
         if (k == "texture_pack") return NormalizeBool(ps2host::texture_pack::Enabled());
         if (k == "master_volume") return std::to_string(ps2host::AudioVolume());
+        if (k == "audio_mode") return ac2::sound::spatial::AudioModeName(ac2::sound::spatial::ActiveMode());
     } else {
         if (k == "hd_textures") return NormalizeBool(ps2host::SettingOn("hd_textures", true));
         if (k == "texture_pack") return NormalizeBool(ps2host::SettingOn("texture_pack", true));
+        if (k == "audio_mode") return ac2::sound::spatial::AudioModeName(ac2::sound::spatial::ParseAudioMode(ps2host::Setting("audio_mode", "stereo")));
     }
     if (k == "fps_counter") return NormalizeBool(ps2host::SettingOn("fps_counter", false));
     if (k == "fps_detail") return NormalizeBool(ps2host::SettingOn("fps_detail", false));
@@ -1006,6 +1009,10 @@ void ApplySetting(const CatalogRow& r, const std::string& v, bool launcher_mode)
     } else if (k == "master_volume") {
         if (launcher_mode) ps2host::SetSetting("master_volume", v);
         else ps2host::SetAudioVolume(std::atoi(v.c_str()));
+    } else if (k == "audio_mode") {
+        const auto mode = ac2::sound::spatial::ParseAudioMode(v);
+        ps2host::SetSetting("audio_mode", ac2::sound::spatial::AudioModeName(mode));
+        ac2::sound::spatial::SetAudioMode(mode);
     } else if (k == "mouse_look") {
         const bool on = IsOnValue(v);
         ps2host::SetSettingOn("mouse_look", on);

@@ -18,6 +18,8 @@
  */
 
 #include "mixer.h"
+#include "sound.h"
+#include "spatial.h"
 
 #include <algorithm>
 #include <array>
@@ -32,8 +34,6 @@
 #ifdef _MSC_VER
 #include <intrin.h>
 #endif
-
-#include "sound.h"
 
 namespace ac2::sound::mixer {
 namespace {
@@ -228,7 +228,14 @@ struct Voice {
     u32 sample_addr = 0;
     u32 adsr1 = 0, adsr2 = 0;
     u32 voll = 0, volr = 0;
+    u16 mono_vol = 0;
     Level left, right;
+
+    // 3D spatialization binding (captured on KeyOn from EE SE slot).
+    bool spatial_3d = false;
+    u8 se_slot = 0xFF;
+    u32 se_gen = 0;
+    spatial::Vec3 world_pos_ac2{};
 
     std::shared_ptr<const DecodedSample> decoded;
     const s16* buf = nullptr;   // active waveform buffer (first or loop)
@@ -445,6 +452,9 @@ public:
         start_us_ = 0;
         clock_ = 0;
         mixed_.clear();
+        last_spatial_mode_ = spatial::AudioMode::Stereo;
+        ResetSpatialBuffers();
+        spatial_proc_.ResetAll();
     }
 
     void InitCores() {
@@ -454,6 +464,7 @@ public:
     }
 
     void SetOutput(Output output) override { output_ = std::move(output); }
+    void SetOutputFloat(OutputFloat output) override { output_float_ = std::move(output); }
 
     void SetInputVolume(u32 core, u32 percent) override {
         Core& c = cores_[core & 1u];
@@ -559,6 +570,18 @@ public:
         else c.sweep_mask &= ~bit;
     }
 
+    void SetVoiceMonoVolume(u32 core, u32 voice, u16 mono_vol) {
+        cores_[core & 1u].voices[voice % 24u].mono_vol = mono_vol & 0x3FFFu;
+    }
+
+    void SetVoiceSpatial(u32 core, u32 voice, bool is_3d, u8 se_slot, u32 se_gen, float x, float y, float z) {
+        Voice& v = cores_[core & 1u].voices[voice % 24u];
+        v.spatial_3d = is_3d;
+        v.se_slot = se_slot;
+        v.se_gen = se_gen;
+        v.world_pos_ac2 = {x, y, z};
+    }
+
     void SetVoicePitch(u32 core, u32 voice, u16 pitch) {
         cores_[core & 1u].voices[voice % 24u].pitch = pitch & 0x3FFFu;
     }
@@ -600,6 +623,7 @@ public:
         v.rate_key = ~0ull;
         c.endx &= ~(1u << vn);
         c.active_mask |= (1u << vn);
+        spatial_proc_.ResetVoice((core & 1u) * 24u + vn);
     }
 
     void KeyOff(u32 core, u32 voice_mask) {
@@ -703,6 +727,16 @@ public:
         if (due - clock_ > kSampleRate) clock_ = due - kSampleRate;
         const u32 total = u32(due - clock_);
         const u64 first_sample = clock_;
+
+        const spatial::AudioMode mode = spatial::ActiveMode();
+        if (mode != spatial::AudioMode::Stereo) {
+            AdvanceSpatial(mode, total, first_sample);
+            return;
+        }
+        if (last_spatial_mode_ != spatial::AudioMode::Stereo) {
+            ResetSpatialBuffers();
+            last_spatial_mode_ = spatial::AudioMode::Stereo;
+        }
 
         static const bool no_reverb = std::getenv("PS2HOST_SPU_NO_REVERB") != nullptr;
         constexpr u32 kChunk = 64;
@@ -1163,6 +1197,463 @@ private:
         return sample;
     }
 
+    static inline float SoftLimit(float x) {
+        const float ax = std::fabs(x);
+        if (ax <= 0.95f) return x;
+        const float y = 0.95f + 0.05f * std::tanh((ax - 0.95f) * 20.0f);
+        return x < 0.0f ? -y : y;
+    }
+
+    void ResetSpatialBuffers() {
+        spatial_pos_ = 0;
+        spatial_voice_mask_ = 0;
+        std::memset(nonspatial_l_, 0, sizeof nonspatial_l_);
+        std::memset(nonspatial_r_, 0, sizeof nonspatial_r_);
+        std::memset(reverb_l_, 0, sizeof reverb_l_);
+        std::memset(reverb_r_, 0, sizeof reverb_r_);
+    }
+
+    void FlushSpatialBlock(spatial::AudioMode mode, const spatial::ListenerPose& listener) {
+        constexpr u32 kN = spatial::kFrameSize;
+        const u32 out_ch = spatial::OutputChannelsForMode(mode);
+
+        float out_planar[spatial::kMaxChannels][kN] = {};
+        float lfe_bus[kN] = {};
+
+        // 1. Mix 2D / non-spatial voices, ADS music/briefings, and SDR movies onto FL/FR.
+        for (u32 i = 0; i < kN; ++i) {
+            out_planar[0][i] = nonspatial_l_[i];
+            out_planar[1][i] = nonspatial_r_[i];
+            if (out_ch >= 6) {
+                // Subtle bass feed from music/2D explosions into the LFE low-pass bus.
+                lfe_bus[i] = 0.25f * (nonspatial_l_[i] + nonspatial_r_[i]);
+            }
+        }
+
+        // 2. Route stage reverb: stereo on headphones, enveloped across surrounds on 5.1/7.1.
+        if (out_ch == 2) {
+            for (u32 i = 0; i < kN; ++i) {
+                out_planar[0][i] += reverb_l_[i];
+                out_planar[1][i] += reverb_r_[i];
+            }
+        } else if (out_ch == 6) {
+            for (u32 i = 0; i < kN; ++i) {
+                const float rl = reverb_l_[i];
+                const float rr = reverb_r_[i];
+                out_planar[0][i] += rl * 0.78f;
+                out_planar[1][i] += rr * 0.78f;
+                // Cross-coupled rear reverb bed for spatial envelopment.
+                out_planar[4][i] += rr * 0.55f;
+                out_planar[5][i] += rl * 0.55f;
+            }
+        } else if (out_ch == 8) {
+            for (u32 i = 0; i < kN; ++i) {
+                const float rl = reverb_l_[i];
+                const float rr = reverb_r_[i];
+                out_planar[0][i] += rl * 0.74f;
+                out_planar[1][i] += rr * 0.74f;
+                out_planar[4][i] += rr * 0.45f;
+                out_planar[5][i] += rl * 0.45f;
+                out_planar[6][i] += rl * 0.45f;
+                out_planar[7][i] += rr * 0.45f;
+            }
+        }
+
+        // 3. Spatialize every 3D voice active in this block (or draining an HRTF tail).
+        for (u32 v_idx = 0; v_idx < spatial::kVoiceCount; ++v_idx) {
+            const bool active_in_block = (spatial_voice_mask_ & (1ull << v_idx)) != 0;
+            if (!active_in_block) {
+                if (spatial_proc_.HasTail(v_idx)) {
+                    spatial_proc_.DrainVoiceTail(v_idx, out_planar);
+                }
+                continue;
+            }
+            Voice& v = cores_[v_idx / 24u].voices[v_idx % 24u];
+            if (v.se_slot < spatial::kSeSlotCount) {
+                const spatial::SeSlotInfo slot = spatial::GetSlot(v.se_slot);
+                if (slot.is_3d && slot.generation == v.se_gen) {
+                    v.world_pos_ac2 = slot.pos_ac2;
+                }
+            }
+            float dist = 10.0f;
+            const spatial::Vec3 dir = spatial::ComputeRelativeDirection(listener, v.world_pos_ac2, dist);
+            spatial_proc_.ProcessVoice(v_idx, spatial_voice_buf_[v_idx], dir, dist, out_planar, lfe_bus);
+        }
+
+        // 4. LFE 95 Hz Butterworth low-pass filter on 5.1 / 7.1.
+        if (out_ch >= 6) {
+            spatial_proc_.FilterLfe(lfe_bus, out_planar[3]);
+        }
+
+        // 5. Soft-limit and interleave output frames.
+        spatial_interleaved_.resize(std::size_t(kN) * out_ch);
+        for (u32 i = 0; i < kN; ++i) {
+            float* dst = spatial_interleaved_.data() + std::size_t(i) * out_ch;
+            for (u32 c = 0; c < out_ch; ++c) dst[c] = SoftLimit(out_planar[c][i]);
+        }
+
+        if (output_float_) {
+            output_float_(spatial_interleaved_.data(), kN, out_ch);
+        } else if (output_) {
+            // Legacy stereo s16 sink fallback (e.g. unit tests registering only SetOutput).
+            constexpr float kInvSqrt2 = 0.70710678f;
+            mixed_.resize(std::size_t(kN) * 2u);
+            for (u32 i = 0; i < kN; ++i) {
+                float l = out_planar[0][i];
+                float r = out_planar[1][i];
+                if (out_ch >= 6) {
+                    l += kInvSqrt2 * (out_planar[2][i] + out_planar[4][i]) + 0.25f * out_planar[3][i];
+                    r += kInvSqrt2 * (out_planar[2][i] + out_planar[5][i]) + 0.25f * out_planar[3][i];
+                    if (out_ch == 8) {
+                        l += kInvSqrt2 * out_planar[6][i];
+                        r += kInvSqrt2 * out_planar[7][i];
+                    }
+                }
+                mixed_[2u * i] = s16(Clamp16(s32(std::lrint(SoftLimit(l) * 32767.0f))));
+                mixed_[2u * i + 1u] = s16(Clamp16(s32(std::lrint(SoftLimit(r) * 32767.0f))));
+            }
+            output_(mixed_.data(), kN);
+        }
+
+        spatial_pos_ = 0;
+        spatial_voice_mask_ = 0;
+    }
+
+    void AdvanceSpatial(spatial::AudioMode mode, u32 total, u64 first_sample) {
+        if (last_spatial_mode_ != mode) {
+            ResetSpatialBuffers();
+            spatial_proc_.Configure(mode);
+            last_spatial_mode_ = mode;
+        }
+
+        static const bool no_reverb = std::getenv("PS2HOST_SPU_NO_REVERB") != nullptr;
+        constexpr u32 kChunk = 64;
+        const spatial::ListenerPose listener = spatial::CurrentListener();
+
+        bool stop = false;
+        u32 done = 0;
+
+        auto samples_until_half = [](const StreamChannel& st) -> u32 {
+            if (!st.data || st.frames < 2u || !st.half_handler) return kChunk;
+            const u32 half = st.frames >> 1;
+            return half - (st.sample_pos % half);
+        };
+
+        while (done < total && !stop) {
+            u32 chunk = std::min({total - done, kChunk, spatial::kFrameSize - spatial_pos_});
+            for (u32 c = 0; c < 2u; ++c) {
+                const u32 rem = samples_until_half(cores_[c].stream);
+                if (rem < chunk) chunk = rem;
+            }
+            const u64 chunk_sample = first_sample + done;
+
+            s32 ext_l[kChunk] = {};
+            s32 ext_r[kChunk] = {};
+            s32 ext_rv_l[kChunk] = {};
+            s32 ext_rv_r[kChunk] = {};
+
+            const float c1_main_f = float(cores_[1].main_left.now) * (1.0f / 32768.0f);
+            const float c0_to_c1_f = (float(cores_[0].main_left.now) * (1.0f / 32768.0f)) *
+                                     (float(Signed16(cores_[1].avoll)) * (1.0f / 32768.0f)) * c1_main_f;
+
+            for (u32 core = 0; core < 2u; ++core) {
+                Core& c = cores_[core];
+                s32 dry_l[kChunk] = {};
+                s32 dry_r[kChunk] = {};
+                s32 wet_l[kChunk] = {};
+                s32 wet_r[kChunk] = {};
+                s32 rv_out_l[kChunk] = {};
+                s32 rv_out_r[kChunk] = {};
+
+                if (c.sweep_mask) {
+                    u32 sm = c.sweep_mask;
+                    while (sm) {
+                        const u32 i = TrailingZeros(sm);
+                        sm &= sm - 1u;
+                        Voice& v = c.voices[i];
+                        if (!(c.active_mask & (1u << i))) {
+                            for (u32 k = 0; k < chunk; ++k) {
+                                v.left.Step();
+                                v.right.Step();
+                            }
+                        }
+                    }
+                }
+
+                const bool core_voice_dry = ((c.mmix & 0xC00u) != 0) && (core == 1u || (cores_[1].mmix & 0xCu) != 0);
+                const float voice_3d_scale = (core == 0u) ? c0_to_c1_f : c1_main_f;
+
+                u32 am = c.active_mask;
+                while (am) {
+                    const u32 i = TrailingZeros(am);
+                    am &= am - 1u;
+                    Voice& v = c.voices[i];
+                    const u32 bit = 1u << i;
+                    const bool sweeping = (c.sweep_mask & bit) != 0;
+                    const u32 pitch = v.pitch;
+                    if (!pitch) {
+                        if (sweeping) {
+                            for (u32 k = 0; k < chunk; ++k) {
+                                v.left.Step();
+                                v.right.Step();
+                            }
+                        }
+                        continue;
+                    }
+                    const bool to_dl = (c.vmix_l & bit) != 0;
+                    const bool to_dr = (c.vmix_r & bit) != 0;
+                    const bool to_wl = (c.vmix_el & bit) != 0;
+                    const bool to_wr = (c.vmix_er & bit) != 0;
+                    const bool any_route = to_dl || to_dr || to_wl || to_wr;
+                    const bool is_3d = v.spatial_3d && listener.valid && core_voice_dry && (to_dl || to_dr);
+                    const u32 v_idx = core * 24u + i;
+                    float* vbuf = nullptr;
+                    if (is_3d) {
+                        const u64 vbit = 1ull << v_idx;
+                        if (!(spatial_voice_mask_ & vbit)) {
+                            std::memset(spatial_voice_buf_[v_idx], 0, spatial::kFrameSize * sizeof(float));
+                            spatial_voice_mask_ |= vbit;
+                        }
+                        vbuf = spatial_voice_buf_[v_idx] + spatial_pos_;
+                    }
+
+                    const s16* buf = v.buf;
+                    u32 buf_len = v.buf_len;
+                    u64 pos = v.pos;
+
+                    for (u32 k = 0; k < chunk; ++k) {
+                        if (sweeping) {
+                            v.left.Step();
+                            v.right.Step();
+                        }
+                        if (v.phase == Phase::Off) continue;
+
+                        if (any_route && v.level && buf) {
+                            const s16* s = buf + (pos >> 12);
+                            const u32 f = u32(pos >> 4) & 0xFFu;
+                            const s32 sample = ((kGauss[0x0FF - f] * s32(s[0])) >> 15) +
+                                               ((kGauss[0x1FF - f] * s32(s[1])) >> 15) +
+                                               ((kGauss[0x100 + f] * s32(s[2])) >> 15) +
+                                               ((kGauss[f] * s32(s[3])) >> 15);
+                            const s32 shaped = (sample * v.level) >> 15;
+                            if (is_3d) {
+                                // Use un-panned mono voice amplitude so Steam Audio owns 3D directionality.
+                                const s32 mono_lvl = v.mono_vol ? s32(v.mono_vol) << 1 : std::max(std::abs(v.left.now), std::abs(v.right.now));
+                                const s32 ms = (shaped * mono_lvl) >> 15;
+                                vbuf[k] = float(ms) * (1.0f / 32768.0f) * voice_3d_scale;
+                                if (to_wl) wet_l[k] += (shaped * v.left.now) >> 15;
+                                if (to_wr) wet_r[k] += (shaped * v.right.now) >> 15;
+                            } else if (v.left.now || v.right.now) {
+                                const s32 sl = (shaped * v.left.now) >> 15;
+                                const s32 sr = (shaped * v.right.now) >> 15;
+                                if (to_dl) dry_l[k] += sl;
+                                if (to_dr) dry_r[k] += sr;
+                                if (to_wl) wet_l[k] += sl;
+                                if (to_wr) wet_r[k] += sr;
+                            }
+                        }
+
+                        StepEnvelope(v);
+                        if (v.phase == Phase::Off) c.active_mask &= ~bit;
+
+                        pos += pitch;
+                        if (buf_len && (pos >> 12) >= buf_len) {
+                            c.endx |= bit;
+                            if (!v.decoded || !v.decoded->loops || !v.decoded->loop_samples) {
+                                v.phase = Phase::Off;
+                                v.level = 0;
+                                c.active_mask &= ~bit;
+                            } else {
+                                pos -= u64(buf_len) << 12;
+                                v.in_loop = true;
+                                buf = v.decoded->loop.data();
+                                buf_len = v.decoded->loop_samples;
+                                const u64 loop_span = u64(buf_len) << 12;
+                                while (pos >= loop_span) pos -= loop_span;
+                            }
+                        }
+                    }
+                    v.buf = buf;
+                    v.buf_len = buf_len;
+                    v.pos = pos;
+                }
+
+                const u32 mix = c.mmix;
+                if (mix & 0x800u) {
+                    for (u32 k = 0; k < chunk; ++k) dry_l[k] = Clamp16(dry_l[k]);
+                } else {
+                    std::memset(dry_l, 0, chunk * sizeof(s32));
+                }
+                if (mix & 0x400u) {
+                    for (u32 k = 0; k < chunk; ++k) dry_r[k] = Clamp16(dry_r[k]);
+                } else {
+                    std::memset(dry_r, 0, chunk * sizeof(s32));
+                }
+                if (mix & 0x200u) {
+                    for (u32 k = 0; k < chunk; ++k) wet_l[k] = Clamp16(wet_l[k]);
+                } else {
+                    std::memset(wet_l, 0, chunk * sizeof(s32));
+                }
+                if (mix & 0x100u) {
+                    for (u32 k = 0; k < chunk; ++k) wet_r[k] = Clamp16(wet_r[k]);
+                } else {
+                    std::memset(wet_r, 0, chunk * sizeof(s32));
+                }
+
+                if (core == 1u && (mix & 0xFu)) {
+                    const s32 avl = Signed16(c.avoll), avr = Signed16(c.avolr);
+                    for (u32 k = 0; k < chunk; ++k) {
+                        const s32 in_l = (ext_l[k] * avl) >> 15;
+                        const s32 in_r = (ext_r[k] * avr) >> 15;
+                        const s32 in_rv_l = (ext_rv_l[k] * avl) >> 15;
+                        const s32 in_rv_r = (ext_rv_r[k] * avr) >> 15;
+                        if (mix & 0x8u) {
+                            dry_l[k] += in_l;
+                            rv_out_l[k] += in_rv_l;
+                        }
+                        if (mix & 0x4u) {
+                            dry_r[k] += in_r;
+                            rv_out_r[k] += in_rv_r;
+                        }
+                        if (mix & 0x2u) wet_l[k] += in_l + in_rv_l;
+                        if (mix & 0x1u) wet_r[k] += in_r + in_rv_r;
+                    }
+                }
+
+                StreamChannel& st = c.stream;
+                if (st.data && st.frames) {
+                    for (u32 k = 0; k < chunk; ++k) {
+                        if (c.input_gain_remaining) {
+                            c.input_gain += (c.input_gain_target - c.input_gain) / s32(c.input_gain_remaining);
+                            --c.input_gain_remaining;
+                        }
+                        const u32 at = st.sample_pos;
+                        const u8* blk = st.data + (at >> 8) * 0x400u + (at & 0xFFu) * 2u;
+                        s16 raw_l = 0, raw_r = 0;
+                        std::memcpy(&raw_l, blk, 2);
+                        std::memcpy(&raw_r, blk + 0x200, 2);
+                        st.sample_pos = (at + 1u == st.frames) ? 0u : at + 1u;
+                        if (st.frames >= 2u && (st.sample_pos == 0u || st.sample_pos == st.frames / 2u)) {
+                            if (st.half_handler) {
+                                const auto fn = st.half_handler;
+                                fn(core);
+                                stop = true;
+                            }
+                        }
+                        s32 sl = (s32(raw_l) * Signed16(c.bvoll)) >> 15;
+                        s32 sr = (s32(raw_r) * Signed16(c.bvolr)) >> 15;
+                        if (c.input_gain != 65536) {
+                            sl = s32((s64(sl) * c.input_gain) >> 16);
+                            sr = s32((s64(sr) * c.input_gain) >> 16);
+                        }
+                        if (mix & 0x80u) dry_l[k] += sl;
+                        if (mix & 0x40u) dry_r[k] += sr;
+                        if (mix & 0x20u) wet_l[k] += sl;
+                        if (mix & 0x10u) wet_r[k] += sr;
+                    }
+                } else if (c.input_gain_remaining) {
+                    const u32 steps = std::min(chunk, c.input_gain_remaining);
+                    for (u32 k = 0; k < steps; ++k) {
+                        c.input_gain += (c.input_gain_target - c.input_gain) / s32(c.input_gain_remaining);
+                        --c.input_gain_remaining;
+                    }
+                }
+
+                ReverbEngine& rv = c.reverb;
+                if (rv.enabled && !no_reverb && rv.size) {
+                    const s32 evl = FixedVolume(rv.evoll), evr = FixedVolume(rv.evolr);
+                    for (u32 k = 0; k < chunk; ++k) {
+                        const u32 odd = u32((chunk_sample + k) & 1u);
+                        if (rv.fir_last_odd == odd) rv.fir_clean = 0;
+                        else if (rv.fir_clean < 64u) ++rv.fir_clean;
+                        rv.fir_last_odd = odd;
+
+                        const u32 at = ++rv.fir_at;
+                        rv.fir_in[0][at & 63u] = Clamp16(wet_l[k]);
+                        rv.fir_in[1][at & 63u] = Clamp16(wet_r[k]);
+                        if (odd) {
+                            rv.Step24k(Clamp16(ReverbFir(rv.fir_in[0], at)), Clamp16(ReverbFir(rv.fir_in[1], at)));
+                            rv.fir_up[0][at & 63u] = rv.out_left;
+                            rv.fir_up[1][at & 63u] = rv.out_right;
+                        } else {
+                            rv.fir_up[0][at & 63u] = 0;
+                            rv.fir_up[1][at & 63u] = 0;
+                        }
+                        s32 wo_l = 0, wo_r = 0;
+                        if (rv.fir_clean >= 64u) {
+                            if (odd) {
+                                const u32 mid = at - 19u;
+                                s64 sum_l = 0, sum_r = 0;
+                                for (u32 j = 1; j < 20; j += 2) {
+                                    sum_l += s64(rv.fir_up[0][(mid - j) & 63u] + rv.fir_up[0][(mid + j) & 63u]) * kReverbFir[j];
+                                    sum_r += s64(rv.fir_up[1][(mid - j) & 63u] + rv.fir_up[1][(mid + j) & 63u]) * kReverbFir[j];
+                                }
+                                wo_l = Clamp16(s32(sum_l >> 15) * 2);
+                                wo_r = Clamp16(s32(sum_r >> 15) * 2);
+                            } else {
+                                const u32 mid = (at - 19u) & 63u;
+                                wo_l = Clamp16((rv.fir_up[0][mid] >> 1) * 2);
+                                wo_r = Clamp16((rv.fir_up[1][mid] >> 1) * 2);
+                            }
+                        } else {
+                            wo_l = Clamp16(ReverbFir(rv.fir_up[0], at) * 2);
+                            wo_r = Clamp16(ReverbFir(rv.fir_up[1], at) * 2);
+                        }
+                        rv_out_l[k] += (wo_l * evl) >> 15;
+                        rv_out_r[k] += (wo_r * evr) >> 15;
+                    }
+                }
+
+                if (c.main_left.Sweeping() || c.main_right.Sweeping()) {
+                    for (u32 k = 0; k < chunk; ++k) {
+                        c.main_left.Step();
+                        c.main_right.Step();
+                        const s32 ol = (Clamp16(dry_l[k]) * c.main_left.now) >> 15;
+                        const s32 or_ = (Clamp16(dry_r[k]) * c.main_right.now) >> 15;
+                        const s32 rl = (Clamp16(rv_out_l[k]) * c.main_left.now) >> 15;
+                        const s32 rr = (Clamp16(rv_out_r[k]) * c.main_right.now) >> 15;
+                        if (core == 0u) {
+                            ext_l[k] = ol;
+                            ext_r[k] = or_;
+                            ext_rv_l[k] = rl;
+                            ext_rv_r[k] = rr;
+                        } else {
+                            nonspatial_l_[spatial_pos_ + k] = float(ol) * (1.0f / 32768.0f);
+                            nonspatial_r_[spatial_pos_ + k] = float(or_) * (1.0f / 32768.0f);
+                            reverb_l_[spatial_pos_ + k] = float(rl) * (1.0f / 32768.0f);
+                            reverb_r_[spatial_pos_ + k] = float(rr) * (1.0f / 32768.0f);
+                        }
+                    }
+                } else {
+                    const s32 ml = c.main_left.now, mr = c.main_right.now;
+                    if (core == 0u) {
+                        for (u32 k = 0; k < chunk; ++k) {
+                            ext_l[k] = (Clamp16(dry_l[k]) * ml) >> 15;
+                            ext_r[k] = (Clamp16(dry_r[k]) * mr) >> 15;
+                            ext_rv_l[k] = (Clamp16(rv_out_l[k]) * ml) >> 15;
+                            ext_rv_r[k] = (Clamp16(rv_out_r[k]) * mr) >> 15;
+                        }
+                    } else {
+                        for (u32 k = 0; k < chunk; ++k) {
+                            nonspatial_l_[spatial_pos_ + k] = float((Clamp16(dry_l[k]) * ml) >> 15) * (1.0f / 32768.0f);
+                            nonspatial_r_[spatial_pos_ + k] = float((Clamp16(dry_r[k]) * mr) >> 15) * (1.0f / 32768.0f);
+                            reverb_l_[spatial_pos_ + k] = float((Clamp16(rv_out_l[k]) * ml) >> 15) * (1.0f / 32768.0f);
+                            reverb_r_[spatial_pos_ + k] = float((Clamp16(rv_out_r[k]) * mr) >> 15) * (1.0f / 32768.0f);
+                        }
+                    }
+                }
+            }
+
+            spatial_pos_ += chunk;
+            done += chunk;
+            if (spatial_pos_ >= spatial::kFrameSize) {
+                FlushSpatialBlock(mode, listener);
+            }
+        }
+
+        clock_ += done;
+    }
+
     Core cores_[2];
     std::vector<u8> raw_banks_;
     u32 uploaded_end_ = 0;
@@ -1170,7 +1661,20 @@ private:
     u64 start_us_ = 0;
     u64 clock_ = 0;
     Output output_;
+    OutputFloat output_float_;
     std::vector<s16> mixed_;
+
+    // Spatial audio staging state (active only when AudioMode != Stereo).
+    spatial::SpatialProcessor spatial_proc_;
+    spatial::AudioMode last_spatial_mode_ = spatial::AudioMode::Stereo;
+    u32 spatial_pos_ = 0;
+    u64 spatial_voice_mask_ = 0;
+    float spatial_voice_buf_[spatial::kVoiceCount][spatial::kFrameSize] = {};
+    float nonspatial_l_[spatial::kFrameSize] = {};
+    float nonspatial_r_[spatial::kFrameSize] = {};
+    float reverb_l_[spatial::kFrameSize] = {};
+    float reverb_r_[spatial::kFrameSize] = {};
+    std::vector<float> spatial_interleaved_;
 };
 
 HostAudioMixer& M() {
@@ -1320,6 +1824,18 @@ void SetVoiceVolume(u32 core, u32 voice, u16 left, u16 right) {
         const u32 vreg = core | (vn << 1);
         ps2host::iop::SdSetParam(vreg, left);
         ps2host::iop::SdSetParam(vreg | 0x100u, right);
+    }
+}
+
+void SetVoiceMonoVolume(u32 core, u32 voice, u16 mono_vol) {
+    if (UseNative()) {
+        M().SetVoiceMonoVolume(core & 1u, voice % 24u, mono_vol);
+    }
+}
+
+void SetVoiceSpatial(u32 core, u32 voice, bool is_3d, u8 se_slot, u32 se_gen, float x, float y, float z) {
+    if (UseNative()) {
+        M().SetVoiceSpatial(core & 1u, voice % 24u, is_3d, se_slot, se_gen, x, y, z);
     }
 }
 

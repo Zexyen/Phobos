@@ -58,6 +58,8 @@ u32  UploadSampleData(u32 ch, u32 mode, u32 iop_address, u32 bank_address, u32 s
 /* Voice controls (core 0..1, voice 0..23). */
 void ResetVoiceRouting();
 void SetVoiceVolume(u32 core, u32 voice, u16 left, u16 right);
+void SetVoiceMonoVolume(u32 core, u32 voice, u16 mono_vol);
+void SetVoiceSpatial(u32 core, u32 voice, bool is_3d, u8 se_slot, u32 se_gen, float x, float y, float z);
 void SetVoicePitch(u32 core, u32 voice, u16 pitch);
 void SetVoiceSample(u32 core, u32 voice, u32 sample_address);
 void SetVoiceAdsr(u32 core, u32 voice, u16 adsr1, u16 adsr2);

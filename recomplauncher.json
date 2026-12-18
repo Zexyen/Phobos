@@ -318,6 +318,19 @@
       "defaults": { "master_volume": "50" }
     },
     {
+      "id": "audio_mode",
+      "label": "Audio Output Mode",
+      "group": "Audio",
+      "help": "Spatial audio powered by Steam Audio (Original Stereo, 3D Headphone HRTF, 5.1 Surround, or 7.1 Surround).",
+      "choices": [
+        { "label": "Stereo (Original)", "set": { "audio_mode": "stereo" } },
+        { "label": "Headphones (3D HRTF)", "set": { "audio_mode": "hrtf" } },
+        { "label": "5.1 Surround", "set": { "audio_mode": "surround_51" } },
+        { "label": "7.1 Surround", "set": { "audio_mode": "surround_71" } }
+      ],
+      "defaults": { "audio_mode": "stereo" }
+    },
+    {
       "id": "controller_layout",
       "label": "Controller Layout",
       "group": "Controls",

@@ -35,6 +35,7 @@ elseif(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
 endif()
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../engine/host ${CMAKE_BINARY_DIR}/ps2host)
+include(${CMAKE_CURRENT_LIST_DIR}/../../../engine/cmake/steam_audio.cmake)
 
 # Generate the in-game settings panel & native Affogato launcher assets
 # (directly from launcher/settings.json, embedded OFL fonts, and Phobos art).
@@ -81,6 +82,7 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
             ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
             ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/spatial_audio.cpp
             ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/fs.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/ads.cpp
@@ -88,10 +90,16 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/sound/syn.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/seq.cpp
             ${CMAKE_CURRENT_LIST_DIR}/sound/mixer.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/sound/spatial.cpp
             ${AC2_SETTINGS_CATALOG_INC}
             ${AC2_SETTINGS_FONTS_INC}
             ${AC2_LAUNCHER_ART_INC})
 target_include_directories(ac2 PRIVATE ${AC2_SETTINGS_GEN_DIR})
+target_link_libraries(ac2 PRIVATE steamaudio_headers)
+if(UNIX AND NOT APPLE AND NOT ANDROID)
+    target_link_libraries(ac2 PRIVATE dl)
+endif()
+ps2_copy_steam_audio_runtime(ac2)
 if(WIN32)
     target_link_libraries(ac2 PRIVATE winhttp shell32)
 endif()

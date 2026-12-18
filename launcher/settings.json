@@ -344,6 +344,25 @@
      "default": "50",
      "unit": "%",
      "help": "The game's sound, from silent to full."
+    },
+    {
+     "key": "audio_mode",
+     "label": "Output mode",
+     "kind": "choice",
+     "values": [
+      "stereo",
+      "hrtf",
+      "surround_51",
+      "surround_71"
+     ],
+     "labels": [
+      "Stereo (Original)",
+      "Headphones (3D HRTF)",
+      "5.1 Surround",
+      "7.1 Surround"
+     ],
+     "default": "stereo",
+     "help": "Spatial audio powered by Steam Audio. Headphones (3D HRTF) renders full 3D binaural audio over stereo headphones; 5.1 and 7.1 output discrete surround channels with LFE bass management and surround reverb."
     }
    ]
   },
