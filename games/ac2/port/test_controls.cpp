@@ -41,6 +41,7 @@ int g_f0013e9d0_calls = 0;
 u16 (*g_keyboard_mapper)() = nullptr;
 std::set<int> g_keys_down;
 void (*g_on_f001030a0)() = nullptr;
+u16 g_last_f00138ab8_buttons = 0;
 
 float ReadF32(u32 addr) {
     const u32 bits = u32(g_mem.Read(addr, 4));
@@ -75,6 +76,7 @@ void F_001030A0(lifted::Context&) {
 void F_0013E9D0(lifted::Context&) { ++g_f0013e9d0_calls; }
 
 void F_00138AB8(lifted::Context& c) {
+    g_last_f00138ab8_buttons = u16(c.r[5]);
     // Mirror AC2's real call chain: F_00138AB8 calls F_0013E9D0(ac_base).
     lifted::Context pitch_ctx = c;
     pitch_ctx.r[4] = 0x002BB8F0u + u32(c.r[4]) * 0x38E0u;
@@ -412,6 +414,99 @@ void TestPauseMenuSelectAndAbortKeys() {
     EXPECT(checked_inside_pause);
 }
 
+void TestLimiterReleaseKeyboardBinding() {
+    using namespace ps2host::bindings;
+    const Table defaults = ac2::DefaultGameplayKeys();
+    EXPECT(defaults.physical[kR1] == 'X');
+
+    // Every bound default gameplay key must be unique (no accidental collisions).
+    std::set<int> seen;
+    for (int i = 0; i < kInputs; ++i) {
+        if (defaults.physical[i] != 0) {
+            EXPECT(seen.insert(defaults.physical[i]).second);
+        }
+    }
+
+    auto map_play = [&](const Table& keys, const ac2::ActionMasks& actions, int vk) -> u16 {
+        g_keys_down.clear();
+        if (vk != 0) g_keys_down.insert(vk);
+        const u16 mask = ac2::MapNativeKeyboardGameplay(
+            keys, actions, [](int key) { return g_keys_down.count(key) != 0; });
+        g_keys_down.clear();
+        return mask;
+    };
+
+    // Default PS2 ActionMasks: look_up = R2, look_down = L2, over_boost = R3.
+    ac2::ActionMasks ps2_default{};
+    ps2_default.look_up = Bit(kR2);
+    ps2_default.look_down = Bit(kL2);
+    ps2_default.over_boost = Bit(kR3);
+
+    EXPECT(map_play(defaults, ps2_default, 'X') == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(map_play(defaults, ps2_default, VK_LSHIFT) == Bit(kR3));
+    EXPECT(map_play(defaults, ps2_default, 'C') == u16(Bit(kR2) | Bit(kL2)));
+
+    // Custom in-game AC2 Key Config ActionMasks are honored automatically.
+    ac2::ActionMasks custom{};
+    custom.look_up = Bit(kTriangle);
+    custom.look_down = Bit(kCross);
+    custom.over_boost = Bit(kL1);
+    EXPECT(map_play(defaults, custom, 'X') == u16(Bit(kTriangle) | Bit(kCross) | Bit(kL1)));
+
+    // Rebinding play.r1 moves Limiter Release to the new key; unbinding clears it.
+    Table rebound = defaults;
+    rebound.physical[kR1] = 'G';
+    EXPECT(map_play(rebound, ps2_default, 'G') == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(map_play(rebound, ps2_default, 'X') == 0u);
+
+    rebound.physical[kR1] = 0;
+    EXPECT(map_play(rebound, ps2_default, 'X') == 0u);
+    EXPECT(map_play(rebound, ps2_default, 'G') == 0u);
+
+    // End-to-end through AcInputUpdateOverride (F_00138AB8): holding X in live
+    // gameplay passes look_up | look_down | over_boost into F_00138AB8 while
+    // Ac2KeyboardMapper keeps X silent during live mission mode and restores X
+    // as menu Cross once mission_state enters post-battle (5).
+    ac2::RegisterControlOverrides();
+    ac2::ReloadPlayKeys();
+    auto it_input = g_overrides.find(0x00138AB8u);
+    EXPECT(it_input != g_overrides.end());
+    EXPECT(g_keyboard_mapper != nullptr);
+    if (it_input == g_overrides.end() || !g_keyboard_mapper) return;
+
+    constexpr u32 kAc0 = 0x002BB8F0u;
+    constexpr u32 kCam0 = 0x002B6080u;
+    constexpr u32 kGameState = 0x002B67D0u;
+
+    g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
+    g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
+    g_mem.Write(kAc0 + 0x04u, 5000u, 4);      // AP > 0
+    g_mem.Write(kCam0 + 0x00u, 0u, 1);        // 3rd-person camera
+    g_mem.Write(kAc0 + 0x730u + 0x14u, Bit(kR2), 2);  // look_up
+    g_mem.Write(kAc0 + 0x730u + 0x16u, Bit(kL2), 2);  // look_down
+    g_mem.Write(kAc0 + 0x730u + 0x1Au, Bit(kR3), 2);  // over_boost
+
+    ++g_frame;
+    g_keys_down.clear();
+    g_keys_down.insert('X');
+    g_last_f00138ab8_buttons = 0;
+    lifted::Context c{};
+    c.r[4] = 0u;
+    c.r[5] = 0u;
+    c.r[31] = 0x001089DCu;  // kRaSingleMain
+    it_input->second(c);
+    EXPECT(g_last_f00138ab8_buttons == u16(Bit(kR2) | Bit(kL2) | Bit(kR3)));
+    EXPECT(g_keyboard_mapper() == 0u);
+
+    // Post-battle prompt: X reverts cleanly to menu Cross.
+    g_mem.Write(kGameState + 0x11Du, 5u, 1);
+    ++g_frame;
+    it_input->second(c);
+    EXPECT(g_keyboard_mapper() == Bit(kCross));
+    g_keys_down.clear();
+}
+
 }  // namespace
 
 int main() {
@@ -420,6 +515,7 @@ int main() {
     TestShouldUseMissionKeyboardMode();
     TestArenaDefeatEnablesMenuKeys();
     TestPauseMenuSelectAndAbortKeys();
+    TestLimiterReleaseKeyboardBinding();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;
