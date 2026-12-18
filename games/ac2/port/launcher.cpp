@@ -44,18 +44,147 @@ namespace {
 
 #include "launcher_art.inc"
 
-constexpr int kStageW = 1280;
-constexpr int kStageH = 720;
+constexpr int kDesignW = 1280;
+constexpr int kDesignH = 720;
+constexpr int kMinStageW = 640;
+constexpr int kMinStageH = 360;
+constexpr int kMaxStageW = 3840;
+constexpr int kMaxStageH = 2160;
 constexpr int kTextureCap = 100000;
+
+/* Matches the 16:9 viewport computed by VulkanDisplay/D3D11Display so the
+   presented launcher buffer maps 1:1 to display pixels (up to 4K). */
+void ComputeLauncherStage(u32 ww, u32 wh, int* out_w, int* out_h) {
+    if (ww == 0 || wh == 0) {
+        *out_w = kDesignW;
+        *out_h = kDesignH;
+        return;
+    }
+    constexpr float kAspect = float(kDesignW) / float(kDesignH);
+    int dw = int(ww);
+    int dh = int(wh);
+    if (float(dw) > float(dh) * kAspect) dw = int(float(dh) * kAspect + 0.5f);
+    else dh = int(float(dw) / kAspect + 0.5f);
+
+    if (dw > kMaxStageW || dh > kMaxStageH) {
+        const float down = std::min(float(kMaxStageW) / float(dw), float(kMaxStageH) / float(dh));
+        dw = int(std::round(float(dw) * down));
+        dh = int(std::round(float(dh) * down));
+    } else if (dw < kMinStageW || dh < kMinStageH) {
+        const float up = std::max(float(kMinStageW) / float(dw), float(kMinStageH) / float(dh));
+        dw = int(std::round(float(dw) * up));
+        dh = int(std::round(float(dh) * up));
+    }
+    *out_w = std::clamp(dw, kMinStageW, kMaxStageW);
+    *out_h = std::clamp(dh, kMinStageH, kMaxStageH);
+}
 
 struct DecodedImage {
     int w = 0, h = 0;
     std::vector<u8> rgba;
 };
 
+/* High-quality premultiplied RGBA resampler: area-averaged box filter when
+   downscaling (keeps 1024px/256px brand art crisp at 720p/1080p/1440p/4K),
+   bilinear when upscaling. */
+DecodedImage ResampleRgba(const DecodedImage& src, int dst_w, int dst_h) {
+    DecodedImage out;
+    if (src.rgba.empty() || src.w <= 0 || src.h <= 0 || dst_w <= 0 || dst_h <= 0) return out;
+    if (src.w == dst_w && src.h == dst_h) return src;
+    out.w = dst_w;
+    out.h = dst_h;
+    out.rgba.resize(std::size_t(dst_w) * std::size_t(dst_h) * 4u);
+
+    const float scale_x = float(src.w) / float(dst_w);
+    const float scale_y = float(src.h) / float(dst_h);
+    const bool box = (scale_x > 1.0f || scale_y > 1.0f);
+
+    if (box) {
+        for (int dy = 0; dy < dst_h; ++dy) {
+            const float sy0 = float(dy) * scale_y;
+            const float sy1 = float(dy + 1) * scale_y;
+            const int iy0 = std::clamp(int(std::floor(sy0)), 0, src.h - 1);
+            const int iy1 = std::clamp(int(std::ceil(sy1)) - 1, iy0, src.h - 1);
+            for (int dx = 0; dx < dst_w; ++dx) {
+                const float sx0 = float(dx) * scale_x;
+                const float sx1 = float(dx + 1) * scale_x;
+                const int ix0 = std::clamp(int(std::floor(sx0)), 0, src.w - 1);
+                const int ix1 = std::clamp(int(std::ceil(sx1)) - 1, ix0, src.w - 1);
+                float sum_w = 0.0f, sum_a = 0.0f, sum_r = 0.0f, sum_g = 0.0f, sum_b = 0.0f;
+                for (int iy = iy0; iy <= iy1; ++iy) {
+                    const float wy = std::min(sy1, float(iy + 1)) - std::max(sy0, float(iy));
+                    if (wy <= 0.0f) continue;
+                    const u8* srow = src.rgba.data() + std::size_t(iy) * std::size_t(src.w) * 4u;
+                    for (int ix = ix0; ix <= ix1; ++ix) {
+                        const float wx = std::min(sx1, float(ix + 1)) - std::max(sx0, float(ix));
+                        if (wx <= 0.0f) continue;
+                        const float w = wx * wy;
+                        const u8* p = srow + std::size_t(ix) * 4u;
+                        const float a = float(p[3]) * (1.0f / 255.0f);
+                        const float wa = w * a;
+                        sum_w += w;
+                        sum_a += wa;
+                        sum_r += float(p[0]) * wa;
+                        sum_g += float(p[1]) * wa;
+                        sum_b += float(p[2]) * wa;
+                    }
+                }
+                u8* d = out.rgba.data() + (std::size_t(dy) * std::size_t(dst_w) + std::size_t(dx)) * 4u;
+                if (sum_w <= 1e-6f || sum_a <= 1e-6f) {
+                    d[0] = d[1] = d[2] = d[3] = 0;
+                } else {
+                    const float out_a = sum_a / sum_w;
+                    d[0] = u8(std::clamp(sum_r / sum_a + 0.5f, 0.0f, 255.0f));
+                    d[1] = u8(std::clamp(sum_g / sum_a + 0.5f, 0.0f, 255.0f));
+                    d[2] = u8(std::clamp(sum_b / sum_a + 0.5f, 0.0f, 255.0f));
+                    d[3] = u8(std::clamp(out_a * 255.0f + 0.5f, 0.0f, 255.0f));
+                }
+            }
+        }
+    } else {
+        for (int dy = 0; dy < dst_h; ++dy) {
+            const float sy = (float(dy) + 0.5f) * scale_y - 0.5f;
+            const int iy0 = std::clamp(int(std::floor(sy)), 0, src.h - 1);
+            const int iy1 = std::clamp(iy0 + 1, 0, src.h - 1);
+            const float fy = std::clamp(sy - float(iy0), 0.0f, 1.0f);
+            for (int dx = 0; dx < dst_w; ++dx) {
+                const float sx = (float(dx) + 0.5f) * scale_x - 0.5f;
+                const int ix0 = std::clamp(int(std::floor(sx)), 0, src.w - 1);
+                const int ix1 = std::clamp(ix0 + 1, 0, src.w - 1);
+                const float fx = std::clamp(sx - float(ix0), 0.0f, 1.0f);
+                const u8* p00 = src.rgba.data() + (std::size_t(iy0) * std::size_t(src.w) + std::size_t(ix0)) * 4u;
+                const u8* p10 = src.rgba.data() + (std::size_t(iy0) * std::size_t(src.w) + std::size_t(ix1)) * 4u;
+                const u8* p01 = src.rgba.data() + (std::size_t(iy1) * std::size_t(src.w) + std::size_t(ix0)) * 4u;
+                const u8* p11 = src.rgba.data() + (std::size_t(iy1) * std::size_t(src.w) + std::size_t(ix1)) * 4u;
+                const float w00 = (1.0f - fx) * (1.0f - fy);
+                const float w10 = fx * (1.0f - fy);
+                const float w01 = (1.0f - fx) * fy;
+                const float w11 = fx * fy;
+                const float a00 = p00[3] / 255.0f, a10 = p10[3] / 255.0f, a01 = p01[3] / 255.0f, a11 = p11[3] / 255.0f;
+                const float a = w00 * a00 + w10 * a10 + w01 * a01 + w11 * a11;
+                u8* d = out.rgba.data() + (std::size_t(dy) * std::size_t(dst_w) + std::size_t(dx)) * 4u;
+                if (a <= 1e-4f) {
+                    d[0] = d[1] = d[2] = d[3] = 0;
+                } else {
+                    const float pr = w00 * p00[0] * a00 + w10 * p10[0] * a10 + w01 * p01[0] * a01 + w11 * p11[0] * a11;
+                    const float pg = w00 * p00[1] * a00 + w10 * p10[1] * a10 + w01 * p01[1] * a01 + w11 * p11[1] * a11;
+                    const float pb = w00 * p00[2] * a00 + w10 * p10[2] * a10 + w01 * p01[2] * a01 + w11 * p11[2] * a11;
+                    d[0] = u8(std::clamp(pr / a + 0.5f, 0.0f, 255.0f));
+                    d[1] = u8(std::clamp(pg / a + 0.5f, 0.0f, 255.0f));
+                    d[2] = u8(std::clamp(pb / a + 0.5f, 0.0f, 255.0f));
+                    d[3] = u8(std::clamp(a * 255.0f + 0.5f, 0.0f, 255.0f));
+                }
+            }
+        }
+    }
+    return out;
+}
+
 struct BrandArt {
     DecodedImage icon;
     DecodedImage patch;
+    DecodedImage icon_scaled;
+    DecodedImage patch_scaled;
     bool loaded = false;
 
     void EnsureLoaded() {
@@ -73,6 +202,20 @@ struct BrandArt {
         };
         decode(kArtIconPng, kArtIconPngSize, &icon);
         decode(kArtPatchPng, kArtPatchPngSize, &patch);
+    }
+
+    const DecodedImage& IconAt(int sz) {
+        EnsureLoaded();
+        if (sz <= 0 || icon.rgba.empty()) return icon_scaled;
+        if (icon_scaled.w != sz || icon_scaled.h != sz) icon_scaled = ResampleRgba(icon, sz, sz);
+        return icon_scaled;
+    }
+
+    const DecodedImage& PatchAt(int sz) {
+        EnsureLoaded();
+        if (sz <= 0 || patch.rgba.empty()) return patch_scaled;
+        if (patch_scaled.w != sz || patch_scaled.h != sz) patch_scaled = ResampleRgba(patch, sz, sz);
+        return patch_scaled;
     }
 };
 
@@ -323,7 +466,7 @@ public:
         std::array<bool, ui::kNavInputs> before{};
         std::array<std::chrono::steady_clock::time_point, ui::kNavInputs> next_repeat{};
         const auto start_tp = std::chrono::steady_clock::now();
-        std::vector<u32> frame(std::size_t(kStageW) * std::size_t(kStageH));
+        std::vector<u32> frame;
 
         const char* dump_dir = std::getenv("PS2HOST_LAUNCHER_DUMP");
         bool dumped_all = false;
@@ -357,30 +500,35 @@ public:
             }
             before = now;
 
-            // Mouse mapping into 1280x720 16:9 stage coordinates.
-            ps2host::PanelMouseState m{};
-            u32 ww = kStageW, wh = kStageH;
+            // Render at the fitted 16:9 native window pixel resolution (up to 4K)
+            // so fullscreen presentation is 1:1 with zero upscaling blur.
+            u32 ww = kDesignW, wh = kDesignH;
             const bool has_win = ps2host::WindowPixelSize(&ww, &wh);
+            int stage_w = kDesignW, stage_h = kDesignH;
+            if (has_win) ComputeLauncherStage(ww, wh, &stage_w, &stage_h);
+
+            // Mouse mapping into 1280x720 16:9 design coordinates.
+            ps2host::PanelMouseState m{};
             const bool has_mouse = has_win && ps2host::TakePanelMouse(&m) && m.over;
             float mx = -1.0f, my = -1.0f;
             if (has_mouse) {
                 float dw = float(ww), dh = float(wh);
-                const float aspect = 16.0f / 9.0f;
+                const float aspect = float(kDesignW) / float(kDesignH);
                 if (dw > dh * aspect) dw = dh * aspect;
                 else dh = dw / aspect;
                 const float x0 = (float(ww) - dw) * 0.5f;
                 const float y0 = (float(wh) - dh) * 0.5f;
-                mx = (m.px - x0) * (float(kStageW) / std::max(1.0f, dw));
-                my = (m.py - y0) * (float(kStageH) / std::max(1.0f, dh));
+                mx = (m.px - x0) * (float(kDesignW) / std::max(1.0f, dw));
+                my = (m.py - y0) * (float(kDesignH) / std::max(1.0f, dh));
             }
 
-            HandleInput(edge, repeated, has_mouse, mx, my, m.held, m.pressed, m.wheel, m.moved);
+            HandleInput(edge, repeated, has_mouse, mx, my, m.held, m.pressed, m.wheel, m.moved, stage_w, stage_h);
 
             const double elapsed = std::chrono::duration<double>(frame_begin - start_tp).count();
             const float tunnel_phase = float(std::fmod(elapsed / 1.8, 1.0));
             const bool blink_on = std::fmod(elapsed, 1.6) < 0.8;
 
-            RenderFrame(&frame, tunnel_phase, blink_on);
+            RenderFrame(&frame, stage_w, stage_h, tunnel_phase, blink_on);
 
             if (dump_dir && !dumped_all && disc_.status != DiscStatus::kChecking) {
                 dumped_all = true;
@@ -394,13 +542,14 @@ public:
                      }}) {
                     screen_ = pair.first;
                     std::vector<u32> snap;
-                    RenderFrame(&snap, 0.25f, true);
-                    WriteBmp(std::string(dump_dir) + "/launcher_" + pair.second + ".bmp", snap, kStageW, kStageH);
+                    RenderFrame(&snap, stage_w, stage_h, 0.25f, true);
+                    WriteBmp(std::string(dump_dir) + "/launcher_" + pair.second + ".bmp", snap, u32(stage_w),
+                             u32(stage_h));
                 }
                 screen_ = saved;
             }
 
-            if (!ps2host::PresentLauncherFrame(frame.data(), kStageW, kStageH)) {
+            if (!ps2host::PresentLauncherFrame(frame.data(), u32(stage_w), u32(stage_h))) {
                 start_game_ = false;
                 break;
             }
@@ -706,12 +855,15 @@ private:
     }
 
     void HandleInput(const std::array<bool, ui::kNavInputs>& edge, const std::array<bool, ui::kNavInputs>& repeated,
-                     bool has_mouse, float mx, float my, u32 m_held, u32 m_pressed, float m_wheel, bool m_moved) {
+                     bool has_mouse, float mx, float my, u32 m_held, u32 m_pressed, float m_wheel, bool m_moved,
+                     int stage_w, int stage_h) {
         if (browsing_) return;
 
         if (screen_ == Screen::kSettings) {
-            if (ui::HandleSettingsInput(settings_, true, edge, repeated, has_mouse, mx, my, m_held, m_pressed, m_wheel,
-                                        m_moved, kStageW, kStageH)) {
+            const float sx = float(stage_w) / float(kDesignW);
+            const float sy = float(stage_h) / float(kDesignH);
+            if (ui::HandleSettingsInput(settings_, true, edge, repeated, has_mouse, mx * sx, my * sy, m_held, m_pressed,
+                                        m_wheel, m_moved, stage_w, stage_h)) {
                 ShowScreen(Screen::kTitle);
             }
             return;
@@ -1051,48 +1203,64 @@ private:
 
     // -------------------------------------------------------------- Rendering
 
-    void RenderFrame(std::vector<u32>* out, float tunnel_phase, bool blink_on) {
-        *out = ui::GetSpaceBackdrop(kStageW, kStageH);
-        ui::Canvas cv{kStageW, kStageH, out};
+    void RenderFrame(std::vector<u32>* out, int stage_w, int stage_h, float tunnel_phase, bool blink_on) {
+        const std::vector<u32>& bg = ui::GetSpaceBackdrop(stage_w, stage_h);
+        out->resize(bg.size());
+        std::memcpy(out->data(), bg.data(), bg.size() * sizeof(u32));
+        ui::Canvas cv{stage_w, stage_h, out};
         ui::DrawTunnelRings(cv, tunnel_phase);
 
         if (screen_ == Screen::kSettings) {
             ui::RenderSettingsOnCanvas(cv, settings_, true);
             return;
         }
-        if (screen_ == Screen::kTitle) RenderTitle(cv, blink_on);
-        else if (screen_ == Screen::kSetup) RenderSetup(cv);
-        else if (screen_ == Screen::kMods) RenderMods(cv);
-        else if (screen_ == Screen::kUpdate) RenderUpdate(cv);
+        const float s = std::min(float(stage_w) / float(kDesignW), float(stage_h) / float(kDesignH));
+        if (screen_ == Screen::kTitle) RenderTitle(cv, s, blink_on);
+        else if (screen_ == Screen::kSetup) RenderSetup(cv, s);
+        else if (screen_ == Screen::kMods) RenderMods(cv, s);
+        else if (screen_ == Screen::kUpdate) RenderUpdate(cv, s);
     }
 
-    void DrawFooter(ui::Canvas& cv, const std::string& left_text, bool show_back) {
-        const ui::RectF foot{36.0f, 672.0f, 1208.0f, 30.0f};
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 15, 0.6f, left_text, foot.x, foot.y, foot.h, ui::kMute, 860.0f);
-        const float gr = 11.0f;
+    void DrawFooter(ui::Canvas& cv, float s, const std::string& left_text, bool show_back) {
+        const auto S = [&](float v) { return v * s; };
+        const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
+        const ui::RectF foot{S(36.0f), S(672.0f), S(1208.0f), S(30.0f)};
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(15), S(0.6f), left_text, foot.x, foot.y, foot.h, ui::kMute,
+                              S(860.0f));
+        const float gr = S(11.0f);
         const float gcy = foot.y + foot.h * 0.5f;
+        const int hint_px = Px(13);
         auto draw_hint = [&](float rx, char glyph, const char* label) {
-            ui::DrawFooterGlyph(cv, rx + gr, gcy, gr, glyph, 1.0f);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 1.4f, label, rx + gr * 2.0f + 8.0f, foot.y, foot.h,
-                                  ui::kIce);
+            ui::DrawFooterGlyph(cv, rx + gr, gcy, gr, glyph, s);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, hint_px, S(1.4f), label, rx + gr * 2.0f + S(8.0f), foot.y,
+                                  foot.h, ui::kIce);
         };
         if (show_back) {
-            draw_hint(1038.0f, 'x', "SELECT");
-            draw_hint(1152.0f, 'o', "BACK");
+            draw_hint(S(1038.0f), 'x', "SELECT");
+            draw_hint(S(1152.0f), 'o', "BACK");
         } else {
-            draw_hint(1134.0f, 'x', "SELECT");
+            draw_hint(S(1134.0f), 'x', "SELECT");
         }
     }
 
-    void RenderTitle(ui::Canvas& cv, bool blink_on) {
+    void RenderTitle(ui::Canvas& cv, float s, bool blink_on) {
+        const auto S = [&](float v) { return v * s; };
+        const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
+        const auto I = [&](float v) { return int(std::round(v * s)); };
+        const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
+        const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
+
         // Brand top-left (icon + PHOBOS + version).
-        const BrandArt& art = Art();
-        if (!art.icon.rgba.empty()) {
-            cv.BlitRgba(52.0f, 40.0f, 64.0f, 64.0f, art.icon.rgba.data(), art.icon.w, art.icon.h);
+        BrandArt& art = Art();
+        const int icon_sz = std::max(16, I(64.0f));
+        const DecodedImage& icon_img = art.IconAt(icon_sz);
+        if (!icon_img.rgba.empty()) {
+            cv.BlitRgba1To1(I(52.0f), I(40.0f), icon_img.rgba.data(), icon_img.w, icon_img.h);
         }
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, 21, 2.0f, "PHOBOS", 130.0f, 46.0f, 28.0f, ui::kText);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 14, 3.2f, "AC2 RECOMP \xc2\xb7 V" + ui::ToUpper(ctx_->game_version),
-                              130.0f, 74.0f, 22.0f, ui::kMute);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(21), S(2.0f), "PHOBOS", S(130.0f), S(46.0f), S(28.0f),
+                              ui::kText);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(14), S(3.2f), "AC2 RECOMP \xc2\xb7 V" + ui::ToUpper(ctx_->game_version),
+                              S(130.0f), S(74.0f), S(22.0f), ui::kMute);
 
         // Compute PARTS tag (HD 4X / HD 2X / PACK / OFF).
         const ui::CatalogRow* hd_row = ui::FindCatalogRow("hd_textures");
@@ -1141,61 +1309,71 @@ private:
             {"05", "UPDATES", "GitHub releases & version", false, upd_tag, upd_col},
             {"06", "EXIT", "Close the launcher", false, "", ui::kMute},
         };
+        const int num_px = Px(12);
+        const int key_px = Px(21);
+        const int sub_px = Px(15);
+        const int tag_px = Px(12);
         for (int i = 0; i < 6; ++i) {
-            const ui::RectF r = TitleMenuItemRect(i);
+            const ui::RectF r = R(TitleMenuItemRect(i));
             const bool sel = (i == title_sel_);
             const ui::Rgba fill_l = sel ? ui::Rgba{63, 180, 255, 108} : ui::Rgba{9, 32, 44, 118};
             const ui::Rgba fill_r = sel ? ui::Rgba{63, 180, 255, 22} : ui::Rgba{9, 32, 44, 118};
             const ui::Rgba border = sel ? ui::kIce : ui::kLineDim;
-            cv.DrawMenuCutBox(r.x, r.y, r.w, r.h, 12.0f, fill_l, fill_r, border, sel ? 1.4f : 1.0f);
+            cv.DrawMenuCutBox(r.x, r.y, r.w, r.h, S(12.0f), fill_l, fill_r, border,
+                              std::max(1.0f, (sel ? 1.4f : 1.0f) * s));
 
             if (sel) {
                 const ui::Canvas::Pt tri[3] = {
-                    {r.x + 6.0f, r.y + r.h * 0.5f - 8.0f},
-                    {r.x + 16.0f, r.y + r.h * 0.5f},
-                    {r.x + 6.0f, r.y + r.h * 0.5f + 8.0f},
+                    {r.x + S(6.0f), r.y + r.h * 0.5f - S(8.0f)},
+                    {r.x + S(16.0f), r.y + r.h * 0.5f},
+                    {r.x + S(6.0f), r.y + r.h * 0.5f + S(8.0f)},
                 };
                 cv.FillPolygon(tri, 3, ui::kAmber);
             }
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 0.8f, items[i].num, r.x + 24.0f, r.y, r.h, ui::kLine);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, num_px, S(0.8f), items[i].num, r.x + S(24.0f), r.y, r.h,
+                                  ui::kLine);
             const ui::Rgba key_col = items[i].dim ? ui::Rgba{95, 122, 138, 255}
                                    : sel          ? ui::kWhite
                                                   : ui::Rgba{207, 230, 240, 255};
-            ui::DrawTextCenteredV(cv, ui::kOrbitron900, 21, 2.6f, items[i].key, r.x + 60.0f, r.y + 7.0f, 26.0f,
-                                  key_col);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 15, 0.8f, items[i].sub, r.x + 60.0f, r.y + 33.0f, 20.0f,
-                                  ui::kMute);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron900, key_px, S(2.6f), items[i].key, r.x + S(60.0f), r.y + S(7.0f),
+                                  S(26.0f), key_col);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, sub_px, S(0.8f), items[i].sub, r.x + S(60.0f), r.y + S(33.0f),
+                                  S(20.0f), ui::kMute);
 
             if (!items[i].tag.empty()) {
                 const ui::Rgba tc = items[i].tag_col;
-                const float tw = ui::MeasureText(ui::kRajdhani700, 12, 2.0f, items[i].tag) + 18.0f;
-                const float tx = r.x + r.w - tw - 18.0f;
-                const float ty = r.y + (r.h - 22.0f) * 0.5f;
-                cv.StrokeRect(int(tx), int(ty), int(tw), 22, tc, 1);
-                ui::DrawTextCentered(cv, ui::kRajdhani700, 12, 2.0f, items[i].tag, tx, ty, tw, 22.0f, tc);
+                const float tw = ui::MeasureText(ui::kRajdhani700, tag_px, S(2.0f), items[i].tag) + S(18.0f);
+                const float th = S(22.0f);
+                const float tx = r.x + r.w - tw - S(18.0f);
+                const float ty = r.y + (r.h - th) * 0.5f;
+                cv.StrokeRect(int(std::round(tx)), int(std::round(ty)), int(std::round(tw)), int(std::round(th)), tc,
+                              B(1));
+                ui::DrawTextCentered(cv, ui::kRajdhani700, tag_px, S(2.0f), items[i].tag, tx, ty, tw, th, tc);
             }
         }
 
         // Hero mission patch centered in right area (x=480..1244, y=96..408).
-        if (!art.patch.rgba.empty()) {
-            const float patch_sz = 296.0f;
-            const float px = 480.0f + (764.0f - patch_sz) * 0.5f;
-            const float py = 102.0f;
-            cv.FillCircleAA(px + patch_sz * 0.5f, py + patch_sz * 0.5f + 8.0f, patch_sz * 0.45f, {0, 0, 0, 88});
-            cv.BlitRgba(px, py, patch_sz, patch_sz, art.patch.rgba.data(), art.patch.w, art.patch.h);
+        const int patch_sz_i = std::max(32, I(296.0f));
+        const DecodedImage& patch_img = art.PatchAt(patch_sz_i);
+        if (!patch_img.rgba.empty()) {
+            const float patch_sz = float(patch_sz_i);
+            const float px = S(480.0f) + (S(764.0f) - patch_sz) * 0.5f;
+            const float py = S(102.0f);
+            cv.FillCircleAA(px + patch_sz * 0.5f, py + patch_sz * 0.5f + S(8.0f), patch_sz * 0.45f, {0, 0, 0, 88});
+            cv.BlitRgba1To1(int(std::round(px)), int(std::round(py)), patch_img.rgba.data(), patch_img.w, patch_img.h);
         }
 
         // Bottom readout panels (x=520..1204, y=418, h=190).
-        const ui::RectF stat_p{520.0f, 418.0f, 348.0f, 190.0f};
-        const ui::RectF ready_p{886.0f, 418.0f, 318.0f, 190.0f};
-        cv.DrawChamferPanel(stat_p.x, stat_p.y, stat_p.w, stat_p.h, 16.0f, ui::kPanelBg, ui::kLine, true);
-        cv.DrawChamferPanel(ready_p.x, ready_p.y, ready_p.w, ready_p.h, 16.0f, ui::kPanelBg, ui::kLine, true);
+        const ui::RectF stat_p{S(520.0f), S(418.0f), S(348.0f), S(190.0f)};
+        const ui::RectF ready_p{S(886.0f), S(418.0f), S(318.0f), S(190.0f)};
+        cv.DrawChamferPanel(stat_p.x, stat_p.y, stat_p.w, stat_p.h, S(16.0f), ui::kPanelBg, ui::kLine, true, s);
+        cv.DrawChamferPanel(ready_p.x, ready_p.y, ready_p.w, ready_p.h, S(16.0f), ui::kPanelBg, ui::kLine, true, s);
 
         // Status panel header badge & rows.
-        cv.DrawRightSlantBox(stat_p.x + 18.0f, stat_p.y + 12.0f, 114.0f, 26.0f, 13.0f, {44, 159, 196, 95},
-                             {44, 159, 196, 70}, ui::kLine);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 14, 2.2f, "STATUS", stat_p.x + 30.0f, stat_p.y + 12.0f, 26.0f,
-                              ui::kWhite);
+        cv.DrawRightSlantBox(stat_p.x + S(18.0f), stat_p.y + S(12.0f), S(114.0f), S(26.0f), S(13.0f),
+                             {44, 159, 196, 95}, {44, 159, 196, 70}, ui::kLine, std::max(1.0f, 1.1f * s));
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "STATUS", stat_p.x + S(30.0f), stat_p.y + S(12.0f),
+                              S(26.0f), ui::kWhite);
 
         const ui::Rgba disc_col = disc_.status == DiscStatus::kVerified ? ui::kOk
                                 : (disc_.status == DiscStatus::kMissing || disc_.status == DiscStatus::kChecking)
@@ -1221,13 +1399,15 @@ private:
             {"NATIVE BUILD", build_val, build_col},
             {"RENDERER", ren_lbl, ui::kWhite},
         };
+        const int stat_k_px = Px(17);
+        const int stat_v_px = Px(13);
         for (int i = 0; i < 4; ++i) {
-            const float ry = stat_p.y + 48.0f + float(i) * 32.0f;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 1.2f, stats[i].k, stat_p.x + 18.0f, ry, 28.0f,
-                                  {191, 224, 238, 255});
-            const float vw = ui::MeasureText(ui::kOrbitron700, 13, 0.8f, stats[i].v);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 0.8f, stats[i].v, stat_p.x + stat_p.w - 18.0f - vw, ry,
-                                  28.0f, stats[i].vc);
+            const float ry = stat_p.y + S(48.0f) + float(i) * S(32.0f);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, stat_k_px, S(1.2f), stats[i].k, stat_p.x + S(18.0f), ry,
+                                  S(28.0f), {191, 224, 238, 255});
+            const float vw = ui::MeasureText(ui::kOrbitron700, stat_v_px, S(0.8f), stats[i].v);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, stat_v_px, S(0.8f), stats[i].v,
+                                  stat_p.x + stat_p.w - S(18.0f) - vw, ry, S(28.0f), stats[i].vc);
         }
 
         // Ready panel: blinking status pill + big FPS + settings summary note.
@@ -1237,10 +1417,11 @@ private:
         const char* pill_txt = Ready() ? "SYSTEM READY"
                              : disc_.status == DiscStatus::kChecking ? "CHECKING DISC"
                                                                      : "DISC NEEDED";
-        const float rx0 = ready_p.x + 22.0f;
-        cv.FillRect(int(rx0), int(ready_p.y + 38.0f), 10, 10, ui::WithAlpha(pill_col, blink_on ? 255 : 68));
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 15, 2.8f, pill_txt, rx0 + 18.0f, ready_p.y + 30.0f, 26.0f,
-                              pill_col);
+        const float rx0 = ready_p.x + S(22.0f);
+        cv.FillRect(int(std::round(rx0)), int(std::round(ready_p.y + S(38.0f))), B(10), B(10),
+                    ui::WithAlpha(pill_col, blink_on ? 255 : 68));
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(15), S(2.8f), pill_txt, rx0 + S(18.0f), ready_p.y + S(30.0f),
+                              S(26.0f), pill_col);
 
         // Big FPS figure (matches index.html #t-big: raw value for numeric caps, short label otherwise).
         const ui::CatalogRow* fr = ui::FindCatalogRow("frame_rate");
@@ -1253,12 +1434,13 @@ private:
                            : (fr_val == "display" ? "DISPLAY"
                               : fr_val == "unlocked" ? "UNLOCKED"
                               : ui::ToUpper(fr ? ui::DisplaySettingLabel(*fr, fr_val) : fr_val));
-        const int big_px = digits_only ? 54 : (fr_big.size() > 8 ? 24 : 30);
-        const float big_w = ui::MeasureText(ui::kOrbitron900, big_px, 1.0f, fr_big);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, big_px, 1.0f, fr_big, rx0, ready_p.y + 66.0f, 64.0f, ui::kCyan,
-                              ready_p.w - 92.0f);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 15, 2.4f, "FPS", rx0 + std::min(big_w, ready_p.w - 92.0f) + 10.0f,
-                              ready_p.y + 92.0f, 26.0f, ui::kIce);
+        const int big_px = Px(digits_only ? 54.0f : (fr_big.size() > 8 ? 24.0f : 30.0f));
+        const float big_w = ui::MeasureText(ui::kOrbitron900, big_px, S(1.0f), fr_big);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, big_px, S(1.0f), fr_big, rx0, ready_p.y + S(66.0f), S(64.0f),
+                              ui::kCyan, ready_p.w - S(92.0f));
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(15), S(2.4f), "FPS",
+                              rx0 + std::min(big_w, ready_p.w - S(92.0f)) + S(10.0f), ready_p.y + S(92.0f), S(26.0f),
+                              ui::kIce);
 
         // Summary line: resolution · aspect · Fullscreen/Windowed · HDR.
         const ui::CatalogRow* res_r = ui::FindCatalogRow("resolution");
@@ -1275,68 +1457,83 @@ private:
         if (asp_r) add_note(ui::DisplaySettingLabel(*asp_r, ui::CurrentSettingValue(*asp_r, true)));
         if (fs_r) add_note(ui::IsOnValue(ui::CurrentSettingValue(*fs_r, true)) ? "Fullscreen" : "Windowed");
         if (hdr_r && ui::IsOnValue(ui::CurrentSettingValue(*hdr_r, true))) add_note("HDR");
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 16, 0.4f, note, rx0, ready_p.y + 140.0f, 26.0f, ui::kNoteText,
-                              ready_p.w - 44.0f);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(16), S(0.4f), note, rx0, ready_p.y + S(140.0f), S(26.0f),
+                              ui::kNoteText, ready_p.w - S(44.0f));
 
         bool band_bad = false;
         const std::string band_txt = BandText(&band_bad);
-        ui::DrawBand(cv, {36.0f, 622.0f, 1208.0f, 38.0f}, band_txt, band_bad, 1.0f);
-        DrawFooter(cv, "Requires your own disc image \xc2\xb7 no game assets included", false);
+        ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
+        DrawFooter(cv, s, "Requires your own disc image \xc2\xb7 no game assets included", false);
     }
 
-    void RenderSetup(ui::Canvas& cv) {
-        ui::DrawHeaderStrip(cv, "ASSEMBLY", "DISC", 1.0f);
+    void RenderSetup(ui::Canvas& cv, float s) {
+        const auto S = [&](float v) { return v * s; };
+        const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
+        const auto I = [&](float v) { return int(std::round(v * s)); };
+        const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
+        const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
+
+        ui::DrawHeaderStrip(cv, "ASSEMBLY", "DISC", s);
 
         // Left lead column.
-        cv.DrawRightSlantBox(52.0f, 96.0f, 138.0f, 26.0f, 13.0f, {44, 159, 196, 95}, {44, 159, 196, 70}, ui::kLine);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 14, 2.2f, "DISC IMAGE", 64.0f, 96.0f, 26.0f, ui::kWhite);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, 26, 2.0f, "SELECT YOUR DISC", 52.0f, 134.0f, 34.0f, ui::kWhite);
-        cv.FillRectGradH(52, 178, 120, 3, ui::kMars, {255, 106, 47, 0});
+        cv.DrawRightSlantBox(S(52.0f), S(96.0f), S(138.0f), S(26.0f), S(13.0f), {44, 159, 196, 95}, {44, 159, 196, 70},
+                             ui::kLine, std::max(1.0f, 1.1f * s));
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "DISC IMAGE", S(64.0f), S(96.0f), S(26.0f),
+                              ui::kWhite);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(26), S(2.0f), "SELECT YOUR DISC", S(52.0f), S(134.0f), S(34.0f),
+                              ui::kWhite);
+        cv.FillRectGradH(I(52), I(178), I(120), B(3), ui::kMars, {255, 106, 47, 0});
 
-        float ly = 196.0f;
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+        float ly = S(196.0f);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "Choose the ISO or CHD you dumped from your own PlayStation 2 disc. Nothing is "
                                  "downloaded or sent anywhere.",
-                                 52.0f, ly, 360.0f, 120.0f, ui::kNoteText);
-        ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                 S(52.0f), ly, S(360.0f), S(120.0f), ui::kNoteText);
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                             "The port reads all game data directly from your disc image. Your choice is saved in "
                             "pc_settings.ini.",
-                            52.0f, ly + 12.0f, 360.0f, 120.0f, ui::kNoteText);
+                            S(52.0f), ly + S(12.0f), S(360.0f), S(120.0f), ui::kNoteText);
 
         // Main panel (450, 96, 794, 512).
-        cv.DrawChamferPanel(450.0f, 96.0f, 794.0f, 512.0f, 16.0f, ui::kPanelBg, ui::kLine, true);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 2.8f, "DISC IMAGE", 476.0f, 118.0f, 22.0f, ui::kIce);
+        cv.DrawChamferPanel(S(450.0f), S(96.0f), S(794.0f), S(512.0f), S(16.0f), ui::kPanelBg, ui::kLine, true, s);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(13), S(2.8f), "DISC IMAGE", S(476.0f), S(118.0f), S(22.0f),
+                              ui::kIce);
         const std::string want = ui::ToUpper(ctx_->game_title) + " / " + ui::ToUpper(ctx_->game_executable);
-        const float ww = ui::MeasureText(ui::kOrbitron700, 12, 2.0f, want);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.0f, want, 1218.0f - ww, 118.0f, 22.0f, ui::kMute);
+        const int want_px = Px(12);
+        const float ww = ui::MeasureText(ui::kOrbitron700, want_px, S(2.0f), want);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, want_px, S(2.0f), want, S(1218.0f) - ww, S(118.0f), S(22.0f),
+                              ui::kMute);
 
         // Path readout well + BROWSE + CHECK buttons.
-        cv.FillRect(476, 148, 510, 42, ui::kWell);
-        cv.StrokeRect(476, 148, 510, 42, ui::kLine, 1);
+        cv.FillRect(I(476), I(148), I(510), I(42), ui::kWell);
+        cv.StrokeRect(I(476), I(148), I(510), I(42), ui::kLine, B(1));
+        const int path_px = Px(17);
+        const float path_max_w = S(482.0f);
         std::string shown_path = disc_.path.empty() ? "No disc image selected (.iso, .chd, .cue, .bin)" : disc_.path;
-        if (!disc_.path.empty() && ui::MeasureText(ui::kRajdhani600, 17, 0.5f, shown_path) > 482.0f) {
+        if (!disc_.path.empty() && ui::MeasureText(ui::kRajdhani600, path_px, S(0.5f), shown_path) > path_max_w) {
             // Keep the filename at the end visible (matches index.html scrollLeft = scrollWidth).
             while (shown_path.size() > 16 &&
-                   ui::MeasureText(ui::kRajdhani600, 17, 0.5f, "..." + shown_path) > 482.0f) {
+                   ui::MeasureText(ui::kRajdhani600, path_px, S(0.5f), "..." + shown_path) > path_max_w) {
                 shown_path.erase(0, 1);
             }
             shown_path = "..." + shown_path;
         }
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, shown_path, 490.0f, 148.0f, 42.0f,
-                              disc_.path.empty() ? ui::Rgba{85, 120, 138, 255} : ui::kWhite, 482.0f);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, path_px, S(0.5f), shown_path, S(490.0f), S(148.0f), S(42.0f),
+                              disc_.path.empty() ? ui::Rgba{85, 120, 138, 255} : ui::kWhite, path_max_w);
 
+        const int btn_px = Px(14);
         auto draw_btn = [&](int idx, const char* label, bool primary) {
-            const ui::RectF b = SetupButtonRect(idx);
+            const ui::RectF b = R(SetupButtonRect(idx));
             const bool sel = (setup_sel_ == idx);
             if (primary) {
-                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f, ui::kMars2, sel ? ui::kAmber : ui::kMars, sel ? 2.0f : 1.1f,
-                                &ui::kMars);
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f), ui::kMars2, sel ? ui::kAmber : ui::kMars,
+                                std::max(1.0f, (sel ? 2.0f : 1.1f) * s), &ui::kMars);
             } else {
-                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f,
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f),
                                 sel ? ui::Rgba{63, 180, 255, 145} : ui::Rgba{44, 159, 196, 78},
-                                sel ? ui::kAmber : ui::kLine, sel ? 2.0f : 1.1f);
+                                sel ? ui::kAmber : ui::kLine, std::max(1.0f, (sel ? 2.0f : 1.1f) * s));
             }
-            ui::DrawTextCentered(cv, ui::kOrbitron700, 14, 1.8f, label, b.x, b.y, b.w, b.h,
+            ui::DrawTextCentered(cv, ui::kOrbitron700, btn_px, S(1.8f), label, b.x, b.y, b.w, b.h,
                                  (primary || sel) ? ui::kWhite : ui::kText);
         };
         draw_btn(0, "BROWSE", false);
@@ -1344,21 +1541,24 @@ private:
 
         // Verification checklist rows.
         enum DotState { kDotWait, kDotRun, kDotDone, kDotFail };
+        const int chk_l_px = Px(18);
+        const int chk_r_px = Px(14);
         auto draw_check_row = [&](float y, DotState st, const char* label, const std::string& right) {
-            cv.FillRect(476, int(y + 44), 742, 1, {63, 180, 255, 36});
+            cv.FillRect(I(476), int(std::round(y + S(44.0f))), I(742), B(1), {63, 180, 255, 36});
             const ui::Rgba dot_col = st == kDotDone ? ui::kOk
                                    : st == kDotRun  ? ui::kAmber
                                    : st == kDotFail ? ui::kMars
                                                     : ui::kMute;
-            if (st == kDotWait) cv.StrokeRect(480, int(y + 16), 12, 12, dot_col, 1);
-            else cv.FillRect(480, int(y + 16), 12, 12, dot_col);
+            if (st == kDotWait) cv.StrokeRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col, B(1));
+            else cv.FillRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col);
             const ui::Rgba text_col = st == kDotWait ? ui::WithAlpha(ui::kText, 130) : ui::kText;
             const ui::Rgba right_col = st == kDotFail ? ui::kMars
                                      : st == kDotWait ? ui::WithAlpha(ui::kWhite, 130)
                                                       : ui::kWhite;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 18, 0.8f, label, 506.0f, y, 44.0f, text_col);
-            const float rw = ui::MeasureText(ui::kOrbitron700, 14, 0.8f, right);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 14, 0.8f, right, 1214.0f - rw, y, 44.0f, right_col);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, chk_l_px, S(0.8f), label, S(506.0f), y, S(44.0f), text_col);
+            const float rw = ui::MeasureText(ui::kOrbitron700, chk_r_px, S(0.8f), right);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, chk_r_px, S(0.8f), right, S(1214.0f) - rw, y, S(44.0f),
+                                  right_col);
         };
 
         char size_buf[32] = "-";
@@ -1376,21 +1576,21 @@ private:
                                                                        : kDotFail;
         const DotState reg_st = disc_.region.empty() ? kDotWait : (boot_ok ? kDotDone : kDotWait);
 
-        float cy = 208.0f;
+        float cy = S(208.0f);
         draw_check_row(cy, found_st, "Disc image found", size_buf);
-        cy += 46.0f;
+        cy += S(46.0f);
         draw_check_row(cy, boot_st, "PlayStation 2 boot executable", disc_.boot.empty() ? "-" : disc_.boot);
-        cy += 46.0f;
+        cy += S(46.0f);
         draw_check_row(cy, reg_st, "Region", disc_.region.empty() ? "-" : disc_.region);
-        cy += 46.0f;
+        cy += S(46.0f);
         if (!disc_.sha256.empty()) {
             const DotState hash_st = disc_.status == DiscStatus::kVerified ? kDotDone : kDotFail;
             draw_check_row(cy, hash_st, "Executable checksum (SHA-256)", disc_.sha256.substr(0, 12) + "...");
-            cy += 46.0f;
+            cy += S(46.0f);
         }
         if (!disc_.message.empty()) {
-            ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f, disc_.message, 480.0f, cy + 12.0f, 734.0f, 64.0f,
-                                disc_.status == DiscStatus::kVerified ? ui::kOk : ui::kNoteText);
+            ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f), disc_.message, S(480.0f), cy + S(12.0f),
+                                S(734.0f), S(64.0f), disc_.status == DiscStatus::kVerified ? ui::kOk : ui::kNoteText);
         }
 
         if (Ready()) {
@@ -1400,12 +1600,18 @@ private:
 
         bool band_bad = false;
         const std::string band_txt = BandText(&band_bad);
-        ui::DrawBand(cv, {36.0f, 622.0f, 1208.0f, 38.0f}, band_txt, band_bad, 1.0f);
-        DrawFooter(cv, "The disc path is saved in pc_settings.ini beside the executable", true);
+        ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
+        DrawFooter(cv, s, "The disc path is saved in pc_settings.ini beside the executable", true);
     }
 
-    void RenderMods(ui::Canvas& cv) {
-        ui::DrawHeaderStrip(cv, "PARTS", "MODS", 1.0f);
+    void RenderMods(ui::Canvas& cv, float s) {
+        const auto S = [&](float v) { return v * s; };
+        const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
+        const auto I = [&](float v) { return int(std::round(v * s)); };
+        const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
+        const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
+
+        ui::DrawHeaderStrip(cv, "PARTS", "MODS", s);
 
         const ui::CatalogRow* hd_r = ui::FindCatalogRow("hd_textures");
         const ui::CatalogRow* sc_r = ui::FindCatalogRow("hd_texture_scale");
@@ -1426,190 +1632,222 @@ private:
         if (tex_dir.empty()) tex_dir = ResolveTextureDir(*ctx_);
 
         // Left lead column.
-        cv.DrawRightSlantBox(52.0f, 96.0f, 220.0f, 26.0f, 13.0f, {44, 159, 196, 95}, {44, 159, 196, 70}, ui::kLine);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 14, 2.2f, "BUILT-IN & CUSTOM MODS", 64.0f, 96.0f, 26.0f, ui::kWhite);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, 26, 2.0f, "MODS & TEXTURES", 52.0f, 134.0f, 34.0f, ui::kWhite);
-        cv.FillRectGradH(52, 178, 120, 3, ui::kMars, {255, 106, 47, 0});
+        cv.DrawRightSlantBox(S(52.0f), S(96.0f), S(220.0f), S(26.0f), S(13.0f), {44, 159, 196, 95}, {44, 159, 196, 70},
+                             ui::kLine, std::max(1.0f, 1.1f * s));
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "BUILT-IN & CUSTOM MODS", S(64.0f), S(96.0f),
+                              S(26.0f), ui::kWhite);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(26), S(2.0f), "MODS & TEXTURES", S(52.0f), S(134.0f), S(34.0f),
+                              ui::kWhite);
+        cv.FillRectGradH(I(52), I(178), I(120), B(3), ui::kMars, {255, 106, 47, 0});
 
-        float ly = 196.0f;
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+        float ly = S(196.0f);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "The built-in HD Texture Pack upscales every game texture on the GPU with "
                                  "neural/edge-aware super-resolution, mipmaps and 16x anisotropic filtering, "
                                  "including custom AC paint schemes.",
-                                 52.0f, ly, 360.0f, 130.0f, ui::kNoteText);
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                 S(52.0f), ly, S(360.0f), S(130.0f), ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "Press Tab in-game to compare HD and original textures live. Custom PCSX2 PNG/DDS "
                                  "packs override individual textures on top.",
-                                 52.0f, ly + 10.0f, 360.0f, 100.0f, ui::kNoteText);
+                                 S(52.0f), ly + S(10.0f), S(360.0f), S(100.0f), ui::kNoteText);
         const std::string where_txt =
             tex_exists ? (std::to_string(tex_files) + " custom pack file" + (tex_files == 1 ? "" : "s") + " found.")
                        : "No custom pack folder yet. OPEN FOLDER creates it.";
-        ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f, where_txt, 52.0f, ly + 10.0f, 360.0f, 60.0f, ui::kIce);
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f), where_txt, S(52.0f), ly + S(10.0f), S(360.0f),
+                            S(60.0f), ui::kIce);
 
         // Main panel (450, 96, 794, 512).
-        cv.DrawChamferPanel(450.0f, 96.0f, 794.0f, 512.0f, 16.0f, ui::kPanelBg, ui::kLine, true);
+        cv.DrawChamferPanel(S(450.0f), S(96.0f), S(794.0f), S(512.0f), S(16.0f), ui::kPanelBg, ui::kLine, true, s);
 
+        const int sec_l_px = Px(13);
+        const int sec_r_px = Px(12);
         auto draw_section_label = [&](float y, const char* left, const char* right) {
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 2.8f, left, 476.0f, y, 22.0f, ui::kIce);
-            const float rw = ui::MeasureText(ui::kOrbitron700, 12, 2.0f, right);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.0f, right, 1218.0f - rw, y, 22.0f, ui::kMute);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, sec_l_px, S(2.8f), left, S(476.0f), y, S(22.0f), ui::kIce);
+            const float rw = ui::MeasureText(ui::kOrbitron700, sec_r_px, S(2.0f), right);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, sec_r_px, S(2.0f), right, S(1218.0f) - rw, y, S(22.0f),
+                                  ui::kMute);
         };
 
         auto draw_switch = [&](float x, float y, bool on) {
-            cv.FillRect(int(x), int(y), 46, 22, ui::kWell);
-            cv.StrokeRect(int(x), int(y), 46, 22, ui::kLine, 1);
-            cv.FillRect(int(x) + (on ? 23 : 3), int(y) + 3, 18, 14, on ? ui::kIce : ui::Rgba{51, 84, 102, 255});
+            const int sx = int(std::round(x)), sy = int(std::round(y));
+            cv.FillRect(sx, sy, I(46), I(22), ui::kWell);
+            cv.StrokeRect(sx, sy, I(46), I(22), ui::kLine, B(1));
+            cv.FillRect(sx + (on ? I(23) : I(3)), sy + I(3), I(18), I(14),
+                        on ? ui::kIce : ui::Rgba{51, 84, 102, 255});
         };
 
-        draw_section_label(118.0f, "BUILT-IN MOD", "GPU UPSCALER");
+        draw_section_label(S(118.0f), "BUILT-IN MOD", "GPU UPSCALER");
+        const int row_t_px = Px(19);
+        const int row_sub_px = Px(14);
+        const int row_st_px = Px(14);
+        const int bdr = B(1);
 
         // Row 0: HD Texture Pack toggle.
         {
-            const ui::RectF r = ModsItemRect(0);
+            const ui::RectF r = R(ModsItemRect(0));
             const bool sel = (mods_sel_ == 0);
-            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - 1, {63, 180, 255, 86}, {63, 180, 255, 10});
-            cv.FillRect(int(r.x), int(r.y + r.h) - 1, int(r.w), 1, {63, 180, 255, 36});
-            draw_switch(r.x + 8.0f, r.y + 21.0f, hd_on);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 19, 0.8f, "HD Texture Pack", r.x + 68.0f, r.y + 8.0f, 24.0f,
-                                  sel ? ui::kWhite : ui::kText);
-            const float nw = ui::MeasureText(ui::kRajdhani600, 19, 0.8f, "HD Texture Pack");
-            cv.FillRect(int(r.x + 68.0f + nw + 10.0f), int(r.y + 11.0f), 74, 18, {44, 159, 196, 46});
-            cv.StrokeRect(int(r.x + 68.0f + nw + 10.0f), int(r.y + 11.0f), 74, 18, ui::kLine, 1);
-            ui::DrawTextCentered(cv, ui::kOrbitron700, 10, 1.2f, "BUILT-IN", r.x + 68.0f + nw + 10.0f, r.y + 11.0f,
-                                 74.0f, 18.0f, ui::kIce);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 14, 0.4f,
+            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
+            cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
+            draw_switch(r.x + S(8.0f), r.y + S(21.0f), hd_on);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_t_px, S(0.8f), "HD Texture Pack", r.x + S(68.0f),
+                                  r.y + S(8.0f), S(24.0f), sel ? ui::kWhite : ui::kText);
+            const float nw = ui::MeasureText(ui::kRajdhani600, row_t_px, S(0.8f), "HD Texture Pack");
+            const float bx = r.x + S(68.0f) + nw + S(10.0f);
+            const float by = r.y + S(11.0f);
+            cv.FillRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), {44, 159, 196, 46});
+            cv.StrokeRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), ui::kLine, bdr);
+            ui::DrawTextCentered(cv, ui::kOrbitron700, Px(10), S(1.2f), "BUILT-IN", bx, by, S(74.0f), S(18.0f),
+                                 ui::kIce);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f),
                                   "Upscales all decoded textures on the GPU (no extra disc assets needed).",
-                                  r.x + 68.0f, r.y + 34.0f, 22.0f, ui::kMute);
+                                  r.x + S(68.0f), r.y + S(34.0f), S(22.0f), ui::kMute);
             const std::string st_txt = hd_on ? (hd_sc + " ON") : "OFF";
-            const float sw = ui::MeasureText(ui::kOrbitron700, 14, 1.0f, st_txt);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 14, 1.0f, st_txt, r.x + r.w - sw - 8.0f, r.y, r.h,
+            const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), st_txt);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), st_txt, r.x + r.w - sw - S(8.0f), r.y, r.h,
                                   hd_on ? ui::kWhite : ui::kMute);
         }
 
         // Row 1: Upscale resolution (4X / 2X).
         {
-            const ui::RectF r = ModsItemRect(1);
+            const ui::RectF r = R(ModsItemRect(1));
             const bool sel = (mods_sel_ == 1);
-            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - 1, {63, 180, 255, 86}, {63, 180, 255, 10});
-            cv.FillRect(int(r.x), int(r.y + r.h) - 1, int(r.w), 1, {63, 180, 255, 36});
+            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
+            cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
             const u8 alpha = hd_on ? 255 : 120;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 18, 0.8f, "Upscale resolution", r.x + 8.0f, r.y, r.h,
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(18), S(0.8f), "Upscale resolution", r.x + S(8.0f), r.y, r.h,
                                   ui::WithAlpha(sel ? ui::kWhite : ui::kText, alpha));
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 14, 0.4f, "4x is sharpest; 2x uses less VRAM", r.x + 178.0f,
-                                  r.y, r.h, ui::WithAlpha(ui::kMute, alpha));
-            const float sw = ui::MeasureText(ui::kOrbitron700, 14, 1.0f, hd_sc);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 14, 1.0f, hd_sc, r.x + r.w - sw - 8.0f, r.y, r.h,
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f), "4x is sharpest; 2x uses less VRAM",
+                                  r.x + S(178.0f), r.y, r.h, ui::WithAlpha(ui::kMute, alpha));
+            const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), hd_sc);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), hd_sc, r.x + r.w - sw - S(8.0f), r.y, r.h,
                                   ui::WithAlpha(ui::kWhite, alpha));
         }
 
-        draw_section_label(286.0f, "CUSTOM TEXTURE PACK", "PCSX2 FORMAT");
+        draw_section_label(S(286.0f), "CUSTOM TEXTURE PACK", "PCSX2 FORMAT");
 
         // Row 2: Custom texture pack toggle.
         {
-            const ui::RectF r = ModsItemRect(2);
+            const ui::RectF r = R(ModsItemRect(2));
             const bool sel = (mods_sel_ == 2);
-            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - 1, {63, 180, 255, 86}, {63, 180, 255, 10});
-            cv.FillRect(int(r.x), int(r.y + r.h) - 1, int(r.w), 1, {63, 180, 255, 36});
-            draw_switch(r.x + 8.0f, r.y + 21.0f, tp_on);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 19, 0.8f, "Use custom texture pack", r.x + 68.0f, r.y + 8.0f,
-                                  24.0f, sel ? ui::kWhite : ui::kText);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 14, 0.4f,
+            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
+            cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
+            draw_switch(r.x + S(8.0f), r.y + S(21.0f), tp_on);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_t_px, S(0.8f), "Use custom texture pack", r.x + S(68.0f),
+                                  r.y + S(8.0f), S(24.0f), sel ? ui::kWhite : ui::kText);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f),
                                   "Overrides built-in HD textures with PNG/DDS files in the pack folder.",
-                                  r.x + 68.0f, r.y + 34.0f, 22.0f, ui::kMute);
+                                  r.x + S(68.0f), r.y + S(34.0f), S(22.0f), ui::kMute);
             const char* st_txt = tp_on ? "ON" : "OFF";
-            const float sw = ui::MeasureText(ui::kOrbitron700, 14, 1.0f, st_txt);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 14, 1.0f, st_txt, r.x + r.w - sw - 8.0f, r.y, r.h,
+            const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), st_txt);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), st_txt, r.x + r.w - sw - S(8.0f), r.y, r.h,
                                   tp_on ? ui::kWhite : ui::kMute);
         }
 
         // Folder status row.
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.4f, "PACK FOLDER", 476.0f, 400.0f, 20.0f, ui::kIce);
-        cv.FillRect(476, 474, 742, 1, {63, 180, 255, 36});
-        if (tex_exists) cv.FillRect(480, 444, 12, 12, ui::kOk);
-        else cv.StrokeRect(480, 444, 12, 12, ui::kMute, 1);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(12), S(2.4f), "PACK FOLDER", S(476.0f), S(400.0f), S(20.0f),
+                              ui::kIce);
+        cv.FillRect(I(476), I(474), I(742), bdr, {63, 180, 255, 36});
+        if (tex_exists) cv.FillRect(I(480), I(444), B(12), B(12), ui::kOk);
+        else cv.StrokeRect(I(480), I(444), B(12), B(12), ui::kMute, bdr);
         const std::string right_cnt =
             tex_exists ? (std::to_string(tex_files) + " FILE" + (tex_files == 1 ? "" : "S")) : "NOT FOUND";
-        const float rcw = ui::MeasureText(ui::kOrbitron700, 14, 0.8f, right_cnt);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.4f, tex_dir, 506.0f, 428.0f, 44.0f,
-                              tex_exists ? ui::kText : ui::WithAlpha(ui::kText, 130), 690.0f - rcw);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 14, 0.8f, right_cnt, 1214.0f - rcw, 428.0f, 44.0f,
-                              tex_exists ? ui::kWhite : ui::kMute);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 15, 0.4f,
-                              "Drop PNG or DDS texture replacements in this folder beside pc_settings.ini.", 476.0f,
-                              484.0f, 26.0f, ui::kNoteText);
+        const float rcw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(0.8f), right_cnt);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(17), S(0.4f), tex_dir, S(506.0f), S(428.0f), S(44.0f),
+                              tex_exists ? ui::kText : ui::WithAlpha(ui::kText, 130), S(690.0f) - rcw);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(0.8f), right_cnt, S(1214.0f) - rcw, S(428.0f),
+                              S(44.0f), tex_exists ? ui::kWhite : ui::kMute);
+        ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(15), S(0.4f),
+                              "Drop PNG or DDS texture replacements in this folder beside pc_settings.ini.", S(476.0f),
+                              S(484.0f), S(26.0f), ui::kNoteText);
 
         // Row 3: OPEN FOLDER button.
         {
-            const ui::RectF b = ModsItemRect(3);
+            const ui::RectF b = R(ModsItemRect(3));
             const bool sel = (mods_sel_ == 3);
-            cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f,
+            cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f),
                             sel ? ui::Rgba{63, 180, 255, 145} : ui::Rgba{44, 159, 196, 78},
-                            sel ? ui::kAmber : ui::kLine, sel ? 2.0f : 1.1f);
-            ui::DrawTextCentered(cv, ui::kOrbitron700, 14, 1.8f, "OPEN FOLDER", b.x, b.y, b.w, b.h,
+                            sel ? ui::kAmber : ui::kLine, std::max(1.0f, (sel ? 2.0f : 1.1f) * s));
+            ui::DrawTextCentered(cv, ui::kOrbitron700, Px(14), S(1.8f), "OPEN FOLDER", b.x, b.y, b.w, b.h,
                                  sel ? ui::kWhite : ui::kText);
         }
 
         bool band_bad = false;
         const std::string band_txt = BandText(&band_bad);
-        ui::DrawBand(cv, {36.0f, 622.0f, 1208.0f, 38.0f}, band_txt, band_bad, 1.0f);
+        ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
         const std::string hd_foot =
             hd_on ? ("Built-in HD Texture Pack (" + hd_sc + ") active") : "Built-in HD Texture Pack off";
         const std::string foot = (tex_exists && tex_files > 0)
                                      ? (hd_foot + " \xc2\xb7 " + std::to_string(tex_files) + " custom file" +
                                         (tex_files == 1 ? "" : "s"))
                                      : hd_foot;
-        DrawFooter(cv, foot, true);
+        DrawFooter(cv, s, foot, true);
     }
 
-    void RenderUpdate(ui::Canvas& cv) {
-        ui::DrawHeaderStrip(cv, "UPDATES", "GITHUB", 1.0f);
+    void RenderUpdate(ui::Canvas& cv, float s) {
+        const auto S = [&](float v) { return v * s; };
+        const auto Px = [&](float v) { return std::max(8, int(std::round(v * s))); };
+        const auto I = [&](float v) { return int(std::round(v * s)); };
+        const auto B = [&](float v) { return std::max(1, int(std::round(v * s))); };
+        const auto R = [&](const ui::RectF& r) -> ui::RectF { return {r.x * s, r.y * s, r.w * s, r.h * s}; };
+
+        ui::DrawHeaderStrip(cv, "UPDATES", "GITHUB", s);
 
         // Left lead column.
-        cv.DrawRightSlantBox(52.0f, 96.0f, 186.0f, 26.0f, 13.0f, {44, 159, 196, 95}, {44, 159, 196, 70}, ui::kLine);
-        ui::DrawTextCenteredV(cv, ui::kRajdhani700, 14, 2.2f, "GITHUB RELEASES", 64.0f, 96.0f, 26.0f, ui::kWhite);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron900, 26, 2.0f, "PORT UPDATES", 52.0f, 134.0f, 34.0f, ui::kWhite);
-        cv.FillRectGradH(52, 178, 120, 3, ui::kMars, {255, 106, 47, 0});
+        cv.DrawRightSlantBox(S(52.0f), S(96.0f), S(186.0f), S(26.0f), S(13.0f), {44, 159, 196, 95}, {44, 159, 196, 70},
+                             ui::kLine, std::max(1.0f, 1.1f * s));
+        ui::DrawTextCenteredV(cv, ui::kRajdhani700, Px(14), S(2.2f), "GITHUB RELEASES", S(64.0f), S(96.0f), S(26.0f),
+                              ui::kWhite);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron900, Px(26), S(2.0f), "PORT UPDATES", S(52.0f), S(134.0f), S(34.0f),
+                              ui::kWhite);
+        cv.FillRectGradH(I(52), I(178), I(120), B(3), ui::kMars, {255, 106, 47, 0});
 
-        float ly = 196.0f;
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+        float ly = S(196.0f);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "Checks GitHub for newer Phobos releases and installs them in place.",
-                                 52.0f, ly, 360.0f, 90.0f, ui::kNoteText);
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                                 S(52.0f), ly, S(360.0f), S(90.0f), ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                  "Updating replaces the port executable and keeps your disc setting, memory card, "
                                  "and texture packs untouched.",
-                                 52.0f, ly + 10.0f, 360.0f, 110.0f, ui::kNoteText);
-        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                 S(52.0f), ly + S(10.0f), S(360.0f), S(110.0f), ui::kNoteText);
+        ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f),
                                  "Repository: " + update_cfg_.github,
-                                 52.0f, ly + 16.0f, 360.0f, 44.0f, ui::kIce);
-        ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                                 S(52.0f), ly + S(16.0f), S(360.0f), S(44.0f), ui::kIce);
+        ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(16), S(22.0f),
                             std::string("Package: ") + updater::PackageLabel(update_pkg_kind_),
-                            52.0f, ly + 4.0f, 360.0f, 44.0f, ui::kMute);
+                            S(52.0f), ly + S(4.0f), S(360.0f), S(44.0f), ui::kMute);
 
         // Main panel (450, 96, 794, 512).
-        cv.DrawChamferPanel(450.0f, 96.0f, 794.0f, 512.0f, 16.0f, ui::kPanelBg, ui::kLine, true);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 2.8f, "RELEASE STATUS", 476.0f, 118.0f, 22.0f, ui::kIce);
+        cv.DrawChamferPanel(S(450.0f), S(96.0f), S(794.0f), S(512.0f), S(16.0f), ui::kPanelBg, ui::kLine, true, s);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(13), S(2.8f), "RELEASE STATUS", S(476.0f), S(118.0f), S(22.0f),
+                              ui::kIce);
         const std::string repo_hdr = ui::ToUpper(update_cfg_.github);
-        const float rw_hdr = ui::MeasureText(ui::kOrbitron700, 12, 2.0f, repo_hdr);
-        ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.0f, repo_hdr, 1218.0f - rw_hdr, 118.0f, 22.0f, ui::kMute);
+        const int repo_px = Px(12);
+        const float rw_hdr = ui::MeasureText(ui::kOrbitron700, repo_px, S(2.0f), repo_hdr);
+        ui::DrawTextCenteredV(cv, ui::kOrbitron700, repo_px, S(2.0f), repo_hdr, S(1218.0f) - rw_hdr, S(118.0f),
+                              S(22.0f), ui::kMute);
 
         enum DotState { kDotWait, kDotRun, kDotDone, kDotFail };
+        const int row_l_px = Px(18);
+        const int row_r_px = Px(13);
+        const int bdr = B(1);
         auto draw_row = [&](float y, DotState st, const char* label, const std::string& right) {
-            cv.FillRect(476, int(y + 44), 742, 1, {63, 180, 255, 36});
+            cv.FillRect(I(476), int(std::round(y + S(44.0f))), I(742), bdr, {63, 180, 255, 36});
             const ui::Rgba dot_col = st == kDotDone ? ui::kOk
                                    : st == kDotRun  ? ui::kAmber
                                    : st == kDotFail ? ui::kMars
                                                     : ui::kMute;
-            if (st == kDotWait) cv.StrokeRect(480, int(y + 16), 12, 12, dot_col, 1);
-            else cv.FillRect(480, int(y + 16), 12, 12, dot_col);
+            if (st == kDotWait) cv.StrokeRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col, bdr);
+            else cv.FillRect(I(480), int(std::round(y + S(16.0f))), B(12), B(12), dot_col);
             const ui::Rgba text_col = st == kDotWait ? ui::WithAlpha(ui::kText, 145) : ui::kText;
             const ui::Rgba right_col = st == kDotFail ? ui::kMars
                                      : st == kDotRun  ? ui::kAmber
                                      : st == kDotDone ? ui::kOk
                                                       : ui::kMute;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 18, 0.8f, label, 506.0f, y, 44.0f, text_col);
-            const std::string shown = ui::TruncateText(ui::kOrbitron700, 13, 0.8f, right, 440.0f);
-            const float vw = ui::MeasureText(ui::kOrbitron700, 13, 0.8f, shown);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 13, 0.8f, shown, 1214.0f - vw, y, 44.0f, right_col);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_l_px, S(0.8f), label, S(506.0f), y, S(44.0f), text_col);
+            const std::string shown = ui::TruncateText(ui::kOrbitron700, row_r_px, S(0.8f), right, S(440.0f));
+            const float vw = ui::MeasureText(ui::kOrbitron700, row_r_px, S(0.8f), shown);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_r_px, S(0.8f), shown, S(1214.0f) - vw, y, S(44.0f),
+                                  right_col);
         };
 
         const std::string cur_ver =
@@ -1655,9 +1893,9 @@ private:
             }
         }
 
-        draw_row(148.0f, kDotDone, "Installed version", "V" + ui::ToUpper(cur_ver));
-        draw_row(194.0f, latest_dot, "Latest GitHub release", latest_val);
-        draw_row(240.0f, pkg_dot, "Release package", pkg_val);
+        draw_row(S(148.0f), kDotDone, "Installed version", "V" + ui::ToUpper(cur_ver));
+        draw_row(S(194.0f), latest_dot, "Latest GitHub release", latest_val);
+        draw_row(S(240.0f), pkg_dot, "Release package", pkg_val);
 
         if (update_installing_) {
             updater::Progress prog;
@@ -1665,88 +1903,96 @@ private:
                 std::lock_guard<std::mutex> lock(async_lock_);
                 prog = update_progress_;
             }
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.4f, "INSTALLING UPDATE", 476.0f, 304.0f, 20.0f,
-                                  ui::kIce);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(12), S(2.4f), "INSTALLING UPDATE", S(476.0f), S(304.0f),
+                                  S(20.0f), ui::kIce);
             const float frac = (prog.phase == updater::Progress::Phase::kDownloading && prog.total > 0)
                                    ? std::clamp(float(double(prog.downloaded) / double(prog.total)), 0.0f, 1.0f)
                                    : (prog.phase == updater::Progress::Phase::kDownloading ? 0.0f : 1.0f);
             const int pct = int(frac * 100.0f + 0.5f);
             const std::string pct_s = std::to_string(pct) + "%";
-            const float pw = ui::MeasureText(ui::kOrbitron900, 44, 1.0f, pct_s);
-            ui::DrawTextCenteredV(cv, ui::kOrbitron900, 44, 1.0f, pct_s, 476.0f, 336.0f, 52.0f, ui::kCyan);
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, prog.detail, 492.0f + pw, 354.0f, 26.0f,
-                                  ui::kText, 710.0f - pw);
+            const int pct_px = Px(44);
+            const float pw = ui::MeasureText(ui::kOrbitron900, pct_px, S(1.0f), pct_s);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron900, pct_px, S(1.0f), pct_s, S(476.0f), S(336.0f), S(52.0f),
+                                  ui::kCyan);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(17), S(0.5f), prog.detail, S(492.0f) + pw, S(354.0f),
+                                  S(26.0f), ui::kText, S(710.0f) - pw);
 
             // Segmented progress bar (matching Affogato's build gauge).
-            const int bx = 476, by = 404, bw = 742, bh = 20;
+            const int bx = I(476), by = I(404), bw = I(742), bh = I(20);
             cv.FillRect(bx, by, bw, bh, ui::kWell);
-            cv.StrokeRect(bx, by, bw, bh, ui::kLine, 1);
-            const int fill_w = int(float(bw - 4) * frac);
-            for (int sx = 0; sx < fill_w; sx += 13) {
-                const int seg = std::min(10, fill_w - sx);
-                if (seg > 0) cv.FillRect(bx + 2 + sx, by + 2, seg, bh - 4, ui::kCyan);
+            cv.StrokeRect(bx, by, bw, bh, ui::kLine, bdr);
+            const int pad = std::max(2, B(2));
+            const int fill_w = int(float(std::max(0, bw - pad * 2)) * frac);
+            const int step = std::max(4, I(13));
+            const int seg_w = std::max(3, I(10));
+            for (int sx = 0; sx < fill_w; sx += step) {
+                const int seg = std::min(seg_w, fill_w - sx);
+                if (seg > 0) cv.FillRect(bx + pad + sx, by + pad, seg, std::max(1, bh - pad * 2), ui::kCyan);
             }
-            ui::DrawTextWrapped(cv, ui::kRajdhani600, 15, 21.0f,
+            ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(15), S(21.0f),
                                 "The download is verified with SHA-256 before replacing any files. Phobos will "
                                 "restart automatically when done.",
-                                476.0f, 442.0f, 742.0f, 64.0f, ui::kNoteText);
+                                S(476.0f), S(442.0f), S(742.0f), S(64.0f), ui::kNoteText);
         } else {
             const char* box_title = (update_checked_ && !update_result_.ok) ? "ERROR DETAILS" : "RELEASE NOTES";
-            ui::DrawTextCenteredV(cv, ui::kOrbitron700, 12, 2.4f, box_title, 476.0f, 302.0f, 20.0f, ui::kIce);
-            cv.FillRect(476, 328, 742, 192, ui::kWell);
-            cv.StrokeRect(476, 328, 742, 192, {63, 180, 255, 64}, 1);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, Px(12), S(2.4f), box_title, S(476.0f), S(302.0f), S(20.0f),
+                                  ui::kIce);
+            cv.FillRect(I(476), I(328), I(742), I(192), ui::kWell);
+            cv.StrokeRect(I(476), I(328), I(742), I(192), {63, 180, 255, 64}, bdr);
 
-            float ny = 340.0f;
+            float ny = S(340.0f);
+            const int note_px = Px(16);
             if (managed_by_recomplauncher_) {
-                ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, note_px, S(22.0f),
                                     "RecompLauncher keeps this up to date. Built-in update checks and in-place "
                                     "self-updates are disabled while running under RecompLauncher.",
-                                    492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+                                    S(492.0f), ny, S(710.0f), S(160.0f), ui::kNoteText);
             } else if (update_checking_) {
-                ui::DrawTextCenteredV(cv, ui::kRajdhani600, 17, 0.5f, "Contacting api.github.com...", 492.0f, ny,
-                                      26.0f, ui::kAmber);
+                ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(17), S(0.5f), "Contacting api.github.com...", S(492.0f),
+                                      ny, S(26.0f), ui::kAmber);
             } else if (update_checked_ && !update_result_.ok) {
-                ui::DrawTextWrapped(cv, ui::kRajdhani600, 17, 23.0f,
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
                                     update_result_.error.empty() ? "Unable to contact GitHub." : update_result_.error,
-                                    492.0f, ny, 710.0f, 160.0f, ui::kMars);
+                                    S(492.0f), ny, S(710.0f), S(160.0f), ui::kMars);
             } else if (update_checked_ && update_result_.has_any_release) {
                 const auto lines = updater::ExtractReleaseNotesLines(update_result_.release.notes, 6);
                 if (lines.empty()) {
-                    ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                    ui::DrawTextWrapped(cv, ui::kRajdhani600, note_px, S(22.0f),
                                         "Release " + update_result_.release.tag +
                                             " has no release notes. Use OPEN RELEASE to view it on GitHub.",
-                                        492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+                                        S(492.0f), ny, S(710.0f), S(160.0f), ui::kNoteText);
                 } else {
                     for (const std::string& line : lines) {
-                        if (ny > 492.0f) break;
-                        const std::string clipped = ui::TruncateText(ui::kRajdhani600, 16, 0.4f, line, 710.0f);
-                        ui::DrawTextCenteredV(cv, ui::kRajdhani600, 16, 0.4f, clipped, 492.0f, ny, 24.0f,
-                                              ui::kNoteText, 710.0f);
-                        ny += 27.0f;
+                        if (ny > S(492.0f)) break;
+                        const std::string clipped = ui::TruncateText(ui::kRajdhani600, note_px, S(0.4f), line, S(710.0f));
+                        ui::DrawTextCenteredV(cv, ui::kRajdhani600, note_px, S(0.4f), clipped, S(492.0f), ny, S(24.0f),
+                                              ui::kNoteText, S(710.0f));
+                        ny += S(27.0f);
                     }
                 }
             } else {
-                ui::DrawTextWrapped(cv, ui::kRajdhani600, 16, 22.0f,
+                ui::DrawTextWrapped(cv, ui::kRajdhani600, note_px, S(22.0f),
                                     "Press CHECK NOW to query GitHub Releases, or OPEN RELEASES to browse them in "
                                     "your browser.",
-                                    492.0f, ny, 710.0f, 160.0f, ui::kNoteText);
+                                    S(492.0f), ny, S(710.0f), S(160.0f), ui::kNoteText);
             }
         }
 
         // Action buttons.
         const int count = UpdateButtonCount();
+        const int ubtn_px = Px(13);
         auto draw_ubtn = [&](int idx, const char* label, bool primary) {
-            const ui::RectF b = UpdateButtonRect(idx, count);
+            const ui::RectF b = R(UpdateButtonRect(idx, count));
             const bool sel = (update_sel_ == idx);
             if (primary) {
-                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f, ui::kMars2, sel ? ui::kAmber : ui::kMars,
-                                sel ? 2.0f : 1.1f, &ui::kMars);
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f), ui::kMars2, sel ? ui::kAmber : ui::kMars,
+                                std::max(1.0f, (sel ? 2.0f : 1.1f) * s), &ui::kMars);
             } else {
-                cv.DrawSlantBox(b.x, b.y, b.w, b.h, 10.0f,
+                cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f),
                                 sel ? ui::Rgba{63, 180, 255, 145} : ui::Rgba{44, 159, 196, 78},
-                                sel ? ui::kAmber : ui::kLine, sel ? 2.0f : 1.1f);
+                                sel ? ui::kAmber : ui::kLine, std::max(1.0f, (sel ? 2.0f : 1.1f) * s));
             }
-            ui::DrawTextCentered(cv, ui::kOrbitron700, 13, 1.6f, label, b.x, b.y, b.w, b.h,
+            ui::DrawTextCentered(cv, ui::kOrbitron700, ubtn_px, S(1.6f), label, b.x, b.y, b.w, b.h,
                                  (primary || sel) ? ui::kWhite : ui::kText);
         };
         if (managed_by_recomplauncher_) {
@@ -1764,8 +2010,8 @@ private:
 
         bool band_bad = false;
         const std::string band_txt = BandText(&band_bad);
-        ui::DrawBand(cv, {36.0f, 622.0f, 1208.0f, 38.0f}, band_txt, band_bad, 1.0f);
-        DrawFooter(cv, "Toggle automatic checks in SYSTEM \xc2\xb7 Check for updates", true);
+        ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
+        DrawFooter(cv, s, "Toggle automatic checks in SYSTEM \xc2\xb7 Check for updates", true);
     }
 
     ps2host::LauncherContext* ctx_ = nullptr;

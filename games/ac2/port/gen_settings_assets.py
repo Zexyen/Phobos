@@ -187,7 +187,7 @@ def main() -> None:
     parser.add_argument("--out-catalog", required=True, help="Output path for settings_catalog.inc")
     parser.add_argument("--out-fonts", required=True, help="Output path for settings_fonts.inc")
     parser.add_argument("--art-icon", default=None, help="Path to assets/icon.png")
-    parser.add_argument("--art-patch", default=None, help="Path to nest-program-phobos-patch-256.png")
+    parser.add_argument("--art-patch", default=None, help="Path to nest-program-phobos-patch-1024.png")
     parser.add_argument("--out-art", default=None, help="Output path for launcher_art.inc")
     args = parser.parse_args()
 
