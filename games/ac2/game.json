@@ -8,6 +8,7 @@
   "lto": true,
   "release": {
     "name": "AC2-PC",
+    "app_name": "Phobos",
     "github": "Zexyen/Phobos"
   },
   "layout": {
