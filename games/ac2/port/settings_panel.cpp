@@ -28,7 +28,6 @@
 
 #include "ps2host/bindings.h"
 #include "ps2host/high_fps.h"
-#include "ps2host/native_video.h"
 #include "ps2host/platform.h"
 #include "ps2host/run.h"
 #include "ps2host/settings.h"
@@ -337,10 +336,6 @@ bool ParseBindKey(const char* key, std::string* context, int* input) {
         }
     }
     return false;
-}
-
-bool RequiresRestart(const char* key) {
-    return std::strcmp(key, "renderer") == 0 || std::strcmp(key, "vu_fast") == 0;
 }
 
 std::string NormalizeBool(bool on) { return on ? "on" : "off"; }
@@ -791,9 +786,6 @@ std::string CurrentSettingValue(const CatalogRow& r, bool launcher_mode) {
     }
     if (k == "fps_counter") return NormalizeBool(ps2host::SettingOn("fps_counter", false));
     if (k == "fps_detail") return NormalizeBool(ps2host::SettingOn("fps_detail", false));
-    if (k == "fast_loading") return NormalizeBool(ps2host::SettingOn("fast_loading", false));
-    if (k == "vu_fast") return NormalizeBool(ps2host::SettingOn("vu_fast", true));
-    if (k == "native_video") return NormalizeBool(ps2host::SettingOn("native_video", true));
     if (k == "refresh_lock") return NormalizeBool(ps2host::SettingOn("refresh_lock", true));
     if (k == "update_check") return NormalizeBool(ps2host::SettingOn("update_check", true));
     if (k == "invert_look_y") return NormalizeBool(ps2host::SettingOn("invert_look_y", false));
@@ -881,15 +873,7 @@ void ApplySetting(const CatalogRow& r, const std::string& v, bool launcher_mode)
         const bool on = IsOnValue(v);
         ps2host::SetSettingOn("mouse_look", on);
         if (!launcher_mode && !on) ReleaseMouseCapture();
-    } else if (k == "fast_loading") {
-        const bool on = IsOnValue(v);
-        ps2host::SetSettingOn("fast_loading", on);
-        if (!launcher_mode) ps2host::SetFastDisc(on);
-    } else if (k == "native_video") {
-        const bool on = IsOnValue(v);
-        if (launcher_mode) ps2host::SetSettingOn("native_video", on);
-        else ps2host::SetNativeVideoEnabled(on);
-    } else if (k == "fps_counter" || k == "fps_detail" || k == "vu_fast" || k == "refresh_lock" ||
+    } else if (k == "fps_counter" || k == "fps_detail" || k == "refresh_lock" ||
                k == "update_check" || k == "invert_look_y" || k == "invert_mouse_y") {
         ps2host::SetSettingOn(k, IsOnValue(v));
     } else {
@@ -1166,11 +1150,6 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
             DrawTextWrapped(cv, kRajdhani600, std::max(9, int(std::round(S(14)))), S(18),
                             "Press Enter or click the row, then the new key. Esc cancels.", px0, spec_y + S(74),
                             pw_inner, S(46), kMute);
-        } else if (RequiresRestart(sel_row->key)) {
-            DrawTextWrapped(cv, kRajdhani600, std::max(9, int(std::round(S(14)))), S(18),
-                            launcher_mode ? "Saved immediately. Applies when you sortie."
-                                          : "Saved immediately. Applies the next time the game starts.",
-                            px0, spec_y + S(74), pw_inner, S(46), kAmber);
         }
     } else {
         const std::string msg = std::string("RESET TAB puts every ") + ToLower(cur_tab.tab->title) +

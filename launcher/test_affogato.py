@@ -132,6 +132,10 @@ class Validation(unittest.TestCase):
         ok(self.catalog, "update_check", "on")
         ok(self.catalog, "update_check", "off")
         self.bad("update_check", "always")
+        self.bad("renderer", "vulkan")
+        self.bad("fast_loading", "off")
+        self.bad("vu_fast", "off")
+        self.bad("native_video", "off")
         ok(self.catalog, "resolution", None)
         self.bad("nonsense", "1")
         self.bad(None, "1")
@@ -170,8 +174,9 @@ class Validation(unittest.TestCase):
                 if row["kind"] == "key":
                     self.assertTrue(row["default"] == "NONE" or row["default"] in self.catalog["key_names"].values())
         for platform in ("linux", "windows"):
-            self.assertIn("renderer", affogato.catalog_rows(self.catalog, platform))
-        self.assertNotIn("d3d11", affogato.catalog_rows(self.catalog, "linux")["renderer"]["values"])
+            rows = affogato.catalog_rows(self.catalog, platform)
+            for removed in ("renderer", "fast_loading", "vu_fast", "native_video"):
+                self.assertNotIn(removed, rows)
 
     def test_defaults_resets_a_tab_but_not_the_mods_rows(self):
         with tempfile.TemporaryDirectory() as root:
