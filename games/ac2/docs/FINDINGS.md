@@ -219,6 +219,20 @@ per iteration (`games/ac2/port/high_fps.cpp`).
   through `lifted::Call` so `widescreen.cpp`'s `MsgBoxDrawOverride` and
   `MsgTextDrawOverride` (aspect scaling + `/255` ST UV fix) apply identically
   on step and non-step frames.
+- Per-stage fullscreen weather overlays (`F_0015B198`, function table at
+  `0x003CA170` indexed by stage ID `*(gp+0xFFFFB1E4)`): `F_00108338` gates
+  `F_0015B198` on `$s6 != 0` (`0x00108B04`). Most stage hooks animate persistent
+  GS VRAM textures (`F_00129B68` / `F_00129CC8` / `F_00129F00` / `F_0012A1B8`)
+  and must stay at 60 Hz, but stages 30 (`F_0015B4F8`) and 31 (`F_0015B830`,
+  snow) draw two-layer scrolling fullscreen translucent sprites directly to the
+  framebuffer via `F_0010C950` driven by the stage frame counter
+  `*(gp+0xFFFFB1D0)` (`-0x4E30($gp)`, incremented at `0x00108BB0` after
+  `F_0015B198`). `high_fps.cpp` invokes `F_0015B4F8` / `F_0015B830` on non-step
+  pictures (after `F_0012B600` + fade restore when not genuinely frozen) so
+  weather never flickers out, snapshots `gp+0xFFFFB1D0` per step, and overrides
+  `F_0010C950` solely for those four weather call sites (`0x0015B6B4`,
+  `0x0015B80C`, `0x0015B9FC`, `0x0015BB5C`) to smoothly interpolate the 28.4 GS
+  scroll coordinates at `t` without an off-by-one jump across step boundaries.
 
 ## VU0 and VU1 Microcode
 

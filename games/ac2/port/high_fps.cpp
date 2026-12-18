@@ -50,6 +50,7 @@
 #include "ps2rt/lifted.h"
 
 extern void F_00101F10(lifted::Context& c);
+extern void F_0010C950(lifted::Context& c);
 extern void F_0010E1B0(lifted::Context& c);
 extern void F_00115078(lifted::Context& c);
 extern void F_0012B5D0(lifted::Context& c);
@@ -103,7 +104,12 @@ constexpr u32 kHudSlotsBytes = 34u * 0x40u;
 constexpr u32 kMessageBoxBase = 0x003E8C80u;
 constexpr u32 kMessageShowFlagAddr = 0x003B8E83u;
 
+constexpr u32 kStageHookTableAddr = 0x003CA170u;
+constexpr u32 kStageHookCount = 100u;
+
 // GP-relative globals in F_00108338.
+constexpr u32 kGpStageFxCounter = 0xFFFFB1D0u;  // -0x4E30($gp)
+constexpr u32 kGpStageId = 0xFFFFB1E4u;         // -0x4E1C($gp)
 constexpr u32 kGpFreezeCounter = 0xFFFFB214u;
 constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
 constexpr u32 kGpAcCount = 0xFFFFB2B4u;
@@ -113,14 +119,22 @@ constexpr u32 kGpEnemyObjsPtr = 0xFFFFB2C8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
 
-// Call sites inside F_00108338 and F_00159080.
+// Call sites inside F_00108338, F_00159080, and stage 30/31 weather hooks.
 constexpr u32 kRaMissionPadEdge = 0x001084E8u;
 constexpr u32 kRaMissionDynObjBuild = 0x00108ADCu;
+constexpr u32 kRaMissionStageHook = 0x00108B14u;
 constexpr u32 kRaLockReticleProject = 0x00159118u;
+constexpr u32 kRaStage30Layer1 = 0x0015B6B4u;
+constexpr u32 kRaStage30Layer2 = 0x0015B80Cu;
+constexpr u32 kRaStage31Layer1 = 0x0015B9FCu;
+constexpr u32 kRaStage31Layer2 = 0x0015BB5Cu;
 
 // Function addresses owned directly by high_fps.cpp or dispatched via lifted::Call.
 constexpr u32 kAddrPadEdge = 0x00101F10u;
+constexpr u32 kAddrWeatherSprite = 0x0010C950u;
 constexpr u32 kAddrDynObjBuild = 0x0012B5D0u;
+constexpr u32 kAddrStage30Weather = 0x0015B4F8u;
+constexpr u32 kAddrStage31Weather = 0x0015B830u;
 constexpr u32 kAddrMsgTextDraw = 0x00198D80u;
 constexpr u32 kAddrMsgBoxDraw = 0x00199098u;
 constexpr u32 kAddrGsSyncV = 0x00281BA0u;
@@ -252,6 +266,13 @@ float g_picture_t = 1.0f;
 u32 g_lock_reticle_stepped_bases[4]{};
 u32 g_lock_reticle_stepped_count = 0;
 bool g_in_lock_reticle_main = false;
+
+// Stage weather overlay animation counter snapshots (gp - 0x4E30), read by
+// stage 30 (F_0015B4F8) and stage 31 snow (F_0015B830) via F_0010C950.
+bool g_stage_fx_has_prev = false;
+bool g_stage_fx_has_curr = false;
+u32 g_stage_fx_prev = 0;
+u32 g_stage_fx_curr = 0;
 
 // Placed entity backup for PutBackScene().
 std::vector<PlacedMat4> g_placed_mats;
@@ -537,6 +558,10 @@ void ResetSnapshots() {
     g_picture_t = 1.0f;
     g_lock_reticle_stepped_count = 0;
     g_in_lock_reticle_main = false;
+    g_stage_fx_has_prev = false;
+    g_stage_fx_has_curr = false;
+    g_stage_fx_prev = 0;
+    g_stage_fx_curr = 0;
 }
 
 void PutBackScene() {
@@ -608,6 +633,16 @@ void CaptureObjectArray(ps2host::Memory& mem, u32 base, u32 count) {
 
 void TakeDownScene(u32 gp) {
     ps2host::Memory& mem = ps2host::GuestMemory();
+
+    // 0. Stage weather animation counter (gp - 0x4E30, incremented at 0x00108BB0
+    //    after F_0012B600 / F_0015B198 on step frames).
+    const u32 stage_fx_counter = u32(mem.Read(gp + kGpStageFxCounter, 4));
+    if (g_stage_fx_has_curr) {
+        g_stage_fx_prev = g_stage_fx_curr;
+        g_stage_fx_has_prev = true;
+    }
+    g_stage_fx_curr = stage_fx_counter;
+    g_stage_fx_has_curr = true;
 
     // 1. Camera (0x002B5A00 View matrix).
     Mat4 view{};
@@ -1037,6 +1072,77 @@ void DynObjBuildOverride(lifted::Context& c) {
     F_0012B5D0(c);
 }
 
+void WeatherOverlaySpriteOverride(lifted::Context& c) {
+    if (g_in_mission && ps2host::HighFpsActive() && g_stage_fx_has_curr) {
+        u32 speed_x = 0;
+        u32 speed_y = 0;
+        switch (u32(c.r[31])) {
+            case kRaStage30Layer1:
+                speed_x = 64u;
+                speed_y = 2u;
+                break;
+            case kRaStage30Layer2:
+                speed_x = 32u;
+                speed_y = 1u;
+                break;
+            case kRaStage31Layer1:
+                speed_x = 12u;
+                speed_y = 6u;
+                break;
+            case kRaStage31Layer2:
+                speed_x = 6u;
+                speed_y = 3u;
+                break;
+            default:
+                break;
+        }
+        const u32 xyz_ptr = u32(c.r[5]);
+        if (speed_x != 0u && xyz_ptr >= kRamMin && xyz_ptr + 0x20u <= kRamMax) {
+            constexpr s64 kPeriodXGs = 640 * 16;  // 0x280 << 4
+            constexpr s64 kPeriodYGs = 224 * 16;  // 0xE0 << 4
+            const bool smooth = BlendEnabled() && g_stage_fx_has_prev &&
+                                g_stage_fx_curr == g_stage_fx_prev + 1u && g_picture_t < 0.9999f;
+            const u64 base_step = smooth ? u64(g_stage_fx_prev) : u64(g_stage_fx_curr);
+            const double frac_t = smooth ? double(g_picture_t) : 0.0;
+
+            s64 u_gs = (s64((base_step * speed_x) % 640u) * 16 +
+                        s64(std::llround(frac_t * double(speed_x) * 16.0))) %
+                       kPeriodXGs;
+            if (u_gs < 0) u_gs += kPeriodXGs;
+            s64 v_gs = (s64((base_step * speed_y) % 224u) * 16 +
+                        s64(std::llround(frac_t * double(speed_y) * 16.0))) %
+                       kPeriodYGs;
+            if (v_gs < 0) v_gs += kPeriodYGs;
+
+            ps2host::Memory& mem = ps2host::GuestMemory();
+            mem.Write(xyz_ptr + 0x00u, u32((0x6C0 << 4) - u_gs), 4);
+            mem.Write(xyz_ptr + 0x04u, u32((0x6B0 << 4) + v_gs), 4);
+            mem.Write(xyz_ptr + 0x10u, u32((0xBC0 << 4) - u_gs), 4);
+            mem.Write(xyz_ptr + 0x14u, u32((0x870 << 4) + v_gs), 4);
+        }
+    }
+    F_0010C950(c);
+}
+
+void DrawNonStepWeatherOverlay(lifted::Context& c, u32 gp) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const u32 stage_id = u32(mem.Read(gp + kGpStageId, 4));
+    if (stage_id >= kStageHookCount) return;
+    const u32 hook = u32(mem.Read(kStageHookTableAddr + stage_id * 4u, 4));
+    if (hook != kAddrStage30Weather && hook != kAddrStage31Weather) return;
+
+    const u64 s_v0 = c.r[2], s_v1 = c.r[3], s_a0 = c.r[4], s_a1 = c.r[5], s_a2 = c.r[6], s_a3 = c.r[7],
+              s_ra = c.r[31];
+    lifted::Call(c, hook, kRaMissionStageHook);
+    c.r[2] = s_v0;
+    c.r[3] = s_v1;
+    c.r[4] = s_a0;
+    c.r[5] = s_a1;
+    c.r[6] = s_a2;
+    c.r[7] = s_a3;
+    c.r[31] = s_ra;
+}
+
 void GsSyncVOverride(lifted::Context& c) {
     ps2host::HighFpsBlank();
     ps2host::InterruptWait wait;
@@ -1199,6 +1305,15 @@ bool HighFpsOnSceneRender(lifted::Context& c) {
     // All VIF1 DMAs have completed inside F_0012B600; restore canonical RAM
     // immediately before F_0015B198 and the mission event VM (F_001A82A0).
     PutBackScene();
+
+    // On non-step pictures, F_00108338 skips F_0015B198 ($s6 == 0). Most stage
+    // hooks scroll persistent VRAM textures and must stay at 60 Hz, but stages
+    // 30 (F_0015B4F8) and 31 (F_0015B830, snow) draw fullscreen weather overlays
+    // straight to the framebuffer each frame and would flicker if omitted.
+    if (g_skip_step && g_saved_freeze == 0u) {
+        DrawNonStepWeatherOverlay(c, gp);
+    }
+
     g_picture_ran_step = false;
     return true;
 }
@@ -1392,6 +1507,8 @@ void RegisterHighFpsOverrides() {
     ps2host::AddIdleLoop(0x002835F0u);
 
     ps2host::Override(kAddrPadEdge, PadEdgeOverride, "AC2 high fps: skip pad edge update on non-step pictures");
+    ps2host::Override(kAddrWeatherSprite, WeatherOverlaySpriteOverride,
+                      "AC2 high fps: interpolate fullscreen stage weather overlays");
     ps2host::Override(kAddrDynObjBuild, DynObjBuildOverride,
                       "AC2 high fps: defer dynamic object list build until interpolated");
     ps2host::Override(kAddrGsSyncV, GsSyncVOverride, "AC2 high fps: blank watchdog and idle wait");

@@ -38,12 +38,26 @@
 namespace {
 
 constexpr u32 kGpBase = 0x00300000u;
+constexpr u32 kGpStageFxCounter = 0xFFFFB1D0u;
+constexpr u32 kGpStageId = 0xFFFFB1E4u;
 constexpr u32 kGpFreezeCounter = 0xFFFFB214u;
 constexpr u32 kGpVif1TerrainPtr = 0xFFFFB27Cu;
 constexpr u32 kGpAcCount = 0xFFFFB2B4u;
 constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
+
+constexpr u32 kStageHookTableAddr = 0x003CA170u;
+constexpr u32 kAddrWeatherSprite = 0x0010C950u;
+constexpr u32 kAddrStage30Weather = 0x0015B4F8u;
+constexpr u32 kAddrStage31Weather = 0x0015B830u;
+constexpr u32 kAddrStageVramScroll = 0x0015B278u;
+constexpr u32 kRaStage30Layer1 = 0x0015B6B4u;
+constexpr u32 kRaStage30Layer2 = 0x0015B80Cu;
+constexpr u32 kRaStage31Layer1 = 0x0015B9FCu;
+constexpr u32 kRaStage31Layer2 = 0x0015BB5Cu;
+constexpr u32 kRaPauseBackdrop = 0x00103794u;
+constexpr u32 kWeatherXyzScratchAddr = 0x00603000u;
 
 constexpr u32 kProjMatrixAddr = 0x002B5880u;
 constexpr u32 kViewMatrixAddr = 0x002B5A00u;
@@ -127,6 +141,44 @@ u32 g_freeze_at_lock_reticle_draw = 99u;
 s32 g_lock_reticle_drawn_x = -1;
 s32 g_lock_reticle_drawn_y = -1;
 int g_lock_reticle_draw_calls = 0;
+
+struct WeatherQuadRecord {
+    u32 ra = 0;
+    u32 x0 = 0;
+    u32 y0 = 0;
+    u32 x1 = 0;
+    u32 y1 = 0;
+};
+std::vector<WeatherQuadRecord> g_weather_quads;
+int g_vram_scroll_calls = 0;
+
+void MockStageWeatherHook(lifted::Context& c, u32 ra1, u32 sx1, u32 sy1, u32 ra2, u32 sx2, u32 sy2) {
+    const u32 counter = u32(g_mem.Read(u32(c.r[28]) + kGpStageFxCounter, 4));
+    auto emit_layer = [&](u32 ra, u32 sx, u32 sy) {
+        const u32 u_off = (counter * sx) % 640u;
+        const u32 v_off = (counter * sy) % 224u;
+        g_mem.Write(kWeatherXyzScratchAddr + 0x00u, (0x6C0u - u_off) << 4, 4);
+        g_mem.Write(kWeatherXyzScratchAddr + 0x04u, (0x6B0u + v_off) << 4, 4);
+        g_mem.Write(kWeatherXyzScratchAddr + 0x10u, (0xBC0u - u_off) << 4, 4);
+        g_mem.Write(kWeatherXyzScratchAddr + 0x14u, (0x870u + v_off) << 4, 4);
+        lifted::Context sc = c;
+        sc.r[5] = kWeatherXyzScratchAddr;
+        sc.r[31] = ra;
+        g_overrides.at(kAddrWeatherSprite)(sc);
+    };
+    emit_layer(ra1, sx1, sy1);
+    emit_layer(ra2, sx2, sy2);
+}
+
+void MockStage30Weather(lifted::Context& c) {
+    MockStageWeatherHook(c, kRaStage30Layer1, 64u, 2u, kRaStage30Layer2, 32u, 1u);
+}
+
+void MockStage31Weather(lifted::Context& c) {
+    MockStageWeatherHook(c, kRaStage31Layer1, 12u, 6u, kRaStage31Layer2, 6u, 3u);
+}
+
+void MockStageVramScroll(lifted::Context&) { ++g_vram_scroll_calls; }
 
 void MockMsgBoxOverride(lifted::Context&) { ++g_msg_box_override_calls; }
 void MockMsgTextOverride(lifted::Context&) { ++g_msg_text_override_calls; }
@@ -285,6 +337,16 @@ void WidescreenOnFrame() {}
 void F_00101F10(lifted::Context&) {}
 void F_00108C88(lifted::Context& c) { c.r[2] = 0; }
 void F_0010A8B8(lifted::Context&) {}
+void F_0010C950(lifted::Context& c) {
+    const u32 xyz = u32(c.r[5]);
+    g_weather_quads.push_back(WeatherQuadRecord{
+        u32(c.r[31]),
+        u32(g_mem.Read(xyz + 0x00u, 4)),
+        u32(g_mem.Read(xyz + 0x04u, 4)),
+        u32(g_mem.Read(xyz + 0x10u, 4)),
+        u32(g_mem.Read(xyz + 0x14u, 4)),
+    });
+}
 void F_0010E1B0(lifted::Context& c) {
     ++g_vif1_kick_calls;
     g_last_kicked_ptr = u32(c.r[4]);
@@ -775,6 +837,149 @@ void TestLockOnBoxAndReticleSmoothAtHighFps() {
     g_overrides.at(0x0010A8B8u)(leave_ctx);
 }
 
+void TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps() {
+    g_enable_booster_probe = false;
+    g_enable_lockon_probe = false;
+    g_overrides[kAddrStage30Weather] = MockStage30Weather;
+    g_overrides[kAddrStage31Weather] = MockStage31Weather;
+    g_overrides[kAddrStageVramScroll] = MockStageVramScroll;
+
+    // Populate the stage hook table (0x003CA170) as in SLUS_200.14.
+    g_mem.Write(kStageHookTableAddr + 6u * 4u, kAddrStageVramScroll, 4);
+    g_mem.Write(kStageHookTableAddr + 30u * 4u, kAddrStage30Weather, 4);
+    g_mem.Write(kStageHookTableAddr + 31u * 4u, kAddrStage31Weather, 4);
+
+    auto run_weather_frame = [&](bool active_high_fps, int steps, float t, u32 stage_id) {
+        g_mem.Write(kGpBase + kGpStageId, stage_id, 4);
+        g_high_fps_active = active_high_fps;
+        g_next_steps = steps;
+        g_picture_time = t;
+        {
+            auto c = MakeCtx(kRaMissionVsync);
+            g_overrides.at(0x0010A8B8u)(c);
+        }
+        CopyMat4(kRenderViewProjAddr, kViewProjMatrixAddr);
+        {
+            auto c = MakeCtx(kRaMissionTerrainBuild);
+            g_overrides.at(0x0012CA78u)(c);
+        }
+        const bool s6 = (g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u);
+        {
+            auto c = MakeCtx(kRaMissionSceneRender);
+            c.r[4] = s6 ? 1u : 0u;
+            g_overrides.at(0x0012B600u)(c);
+        }
+        // Mirror F_00108338: when $s6 != 0, invoke F_0015B198 (stage hook)
+        // and then increment gp - 0x4E30 at 0x00108BB0.
+        if (s6) {
+            const u32 hook = u32(g_mem.Read(kStageHookTableAddr + stage_id * 4u, 4));
+            if (hook != 0u) {
+                auto c = MakeCtx(0x00108B14u);
+                lifted::Call(c, hook);
+            }
+            const u32 ctr = u32(g_mem.Read(kGpBase + kGpStageFxCounter, 4));
+            g_mem.Write(kGpBase + kGpStageFxCounter, ctr + 1u, 4);
+        }
+    };
+
+    SetupAcAndCamera(0.0f, 0.0f, 0.0f);
+    g_mem.Write(kGpBase + kGpFreezeCounter, 0u, 4);
+    g_mem.Write(kGpBase + kGpStageFxCounter, 100u, 4);
+
+    // Step 100 (first step, t=1.0) on Stage 31 (snow):
+    // Layer 1: u_off = (100*12)%640 = 560, v_off = (100*6)%224 = 152.
+    // Layer 2: u_off = (100*6)%640 = 600, v_off = (100*3)%224 = 76.
+    g_weather_quads.clear();
+    run_weather_frame(true, 1, 1.0f, 31u);
+    Check(g_weather_quads.size() == 2, "stage 31 step 100 draws both snow layers");
+    if (g_weather_quads.size() == 2) {
+        Check(g_weather_quads[0].x0 == ((0x6C0u - 560u) << 4) && g_weather_quads[0].y0 == ((0x6B0u + 152u) << 4),
+              "step 100 snow layer 1 matches exact integer step 100");
+        Check(g_weather_quads[1].x0 == ((0x6C0u - 600u) << 4) && g_weather_quads[1].y0 == ((0x6B0u + 76u) << 4),
+              "step 100 snow layer 2 matches exact integer step 100");
+    }
+    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 101u, "step 100 advances stage counter to 101");
+
+    // Step 101 (t=0.25): prev=100, curr=101 -> continuous step 100.25!
+    // Layer 1: u_gs = 560*16 + 0.25*12*16 = 8960 + 48 = 9008, v_gs = 152*16 + 24 = 2456.
+    // Layer 2: u_gs = 600*16 + 0.25*6*16 = 9600 + 24 = 9624, v_gs = 76*16 + 12 = 1228.
+    g_weather_quads.clear();
+    run_weather_frame(true, 1, 0.25f, 31u);
+    Check(g_weather_quads.size() == 2, "stage 31 step 101 draws both snow layers");
+    if (g_weather_quads.size() == 2) {
+        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 9008u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 2456u),
+              "step 101 (t=0.25) snow layer 1 scrolls smoothly to 100.25");
+        Check(g_weather_quads[0].x1 - g_weather_quads[0].x0 == (0x500u << 4) &&
+                  g_weather_quads[0].y1 - g_weather_quads[0].y0 == (0x1C0u << 4),
+              "step 101 snow layer 1 preserves 1280x448 quad size");
+        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 9624u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1228u),
+              "step 101 (t=0.25) snow layer 2 scrolls smoothly to 100.25");
+    }
+    // Note: gp - 0x4E30 is now 102 (already incremented after step 101)!
+    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 102u, "step 101 advances stage counter to 102");
+
+    // Non-step frame (t=0.75): MUST still draw both snow layers (no flicker!),
+    // AND interpolate at 100.75 (not jumping ahead to 102!).
+    // Layer 1: u_gs = 560*16 + 0.75*12*16 = 8960 + 144 = 9104, v_gs = 152*16 + 72 = 2504.
+    // Layer 2: u_gs = 600*16 + 0.75*6*16 = 9600 + 72 = 9672, v_gs = 76*16 + 36 = 1252.
+    g_weather_quads.clear();
+    run_weather_frame(true, 0, 0.75f, 31u);
+    Check(g_weather_quads.size() == 2, "stage 31 non-step frame draws both snow layers (no flicker)");
+    if (g_weather_quads.size() == 2) {
+        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 9104u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 2504u),
+              "non-step (t=0.75) snow layer 1 scrolls smoothly to 100.75 without +1 jump");
+        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 9672u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1252u),
+              "non-step (t=0.75) snow layer 2 scrolls smoothly to 100.75 without +1 jump");
+    }
+    Check(g_mem.Read(kGpBase + kGpStageFxCounter, 4) == 102u, "non-step frame preserves stage counter at 102");
+
+    // Stage 30 (sandstorm/blizzard) non-step frame (t=0.50): also draws both layers smoothly!
+    // prev=100, curr=101 -> 100.50:
+    // Layer 1: (100*64)%640 = 0, + 0.5*64*16 = 512; (100*2)%224 = 200, + 0.5*2*16 = 3216.
+    // Layer 2: (100*32)%640 = 0, + 0.5*32*16 = 256; (100*1)%224 = 100, + 0.5*1*16 = 1608.
+    g_weather_quads.clear();
+    run_weather_frame(true, 0, 0.50f, 30u);
+    Check(g_weather_quads.size() == 2, "stage 30 non-step frame draws both weather layers");
+    if (g_weather_quads.size() == 2) {
+        Check(g_weather_quads[0].x0 == ((0x6C0u << 4) - 512u) && g_weather_quads[0].y0 == ((0x6B0u << 4) + 3216u),
+              "stage 30 non-step (t=0.50) layer 1 scrolls smoothly");
+        Check(g_weather_quads[1].x0 == ((0x6C0u << 4) - 256u) && g_weather_quads[1].y0 == ((0x6B0u << 4) + 1608u),
+              "stage 30 non-step (t=0.50) layer 2 scrolls smoothly");
+    }
+
+    // Non-weather VRAM-scrolling stage (stage 6) MUST NOT run on non-step frames!
+    g_vram_scroll_calls = 0;
+    run_weather_frame(true, 0, 0.50f, 6u);
+    Check(g_vram_scroll_calls == 0, "VRAM-scrolling stage hook stays 60 Hz (skipped on non-step frame)");
+
+    // Genuine freeze frame (set during a step, so freeze counter != 0 entering
+    // the next non-step frame) skips weather overlay just like 60 FPS.
+    run_weather_frame(true, 1, 1.0f, 31u);
+    g_mem.Write(kGpBase + kGpFreezeCounter, 2u, 4);
+    g_weather_quads.clear();
+    run_weather_frame(true, 0, 0.50f, 31u);
+    Check(g_weather_quads.empty(), "genuine freeze-frame skips non-step weather overlay");
+    run_weather_frame(true, 1, 1.0f, 31u);
+    g_mem.Write(kGpBase + kGpFreezeCounter, 0u, 4);
+
+    // Unrelated F_0010C950 caller (e.g. pause screen backdrop) is never rewritten.
+    g_weather_quads.clear();
+    g_mem.Write(kWeatherXyzScratchAddr + 0x00u, 0x6C00u, 4);
+    g_mem.Write(kWeatherXyzScratchAddr + 0x04u, 0x7900u, 4);
+    g_mem.Write(kWeatherXyzScratchAddr + 0x10u, 0x9400u, 4);
+    g_mem.Write(kWeatherXyzScratchAddr + 0x14u, 0x8700u, 4);
+    {
+        auto c = MakeCtx(kRaPauseBackdrop);
+        c.r[5] = kWeatherXyzScratchAddr;
+        g_overrides.at(kAddrWeatherSprite)(c);
+    }
+    Check(g_weather_quads.size() == 1 && g_weather_quads[0].x0 == 0x6C00u && g_weather_quads[0].y0 == 0x7900u,
+          "non-weather F_0010C950 caller (pause backdrop) is untouched");
+
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(0x0010A8B8u)(leave_ctx);
+}
+
 }  // namespace
 
 int main() {
@@ -785,6 +990,7 @@ int main() {
     TestAcAndPartBonesInterpolatedBeforeVif1Kick();
     TestBoosterFlameMatrixInterpolatedAndRestored();
     TestLockOnBoxAndReticleSmoothAtHighFps();
+    TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);
