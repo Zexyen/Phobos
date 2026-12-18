@@ -139,6 +139,15 @@ jobs:
             -o build/host-tests/test_controls
           ./build/host-tests/test_controls
 
+      - name: Build and run AC2 launcher SFX tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror \
+            -DAC2_LAUNCHER_SFX_NO_DEVICE -DAC2_LAUNCHER_SFX_NO_HOST \
+            -Iengine/runtime/include -Igames/ac2/port \
+            games/ac2/port/launcher_sfx.cpp games/ac2/port/test_launcher_sfx.cpp \
+            -o build/host-tests/test_launcher_sfx
+          ./build/host-tests/test_launcher_sfx
+
       - name: Build and run AC2 native audio mixer parity tests
         run: |
           clang++ -O3 -DNDEBUG -std=c++17 -Wall -Wextra -Werror -pthread \

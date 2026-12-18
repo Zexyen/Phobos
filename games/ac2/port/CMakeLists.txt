@@ -78,6 +78,7 @@ ps2_add_port(ac2
             ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
             ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
             ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/launcher_sfx.cpp
             ${CMAKE_CURRENT_LIST_DIR}/prompts.cpp
             ${CMAKE_CURRENT_LIST_DIR}/settings_panel.cpp
             ${CMAKE_CURRENT_LIST_DIR}/widescreen.cpp

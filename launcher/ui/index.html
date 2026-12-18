@@ -847,6 +847,136 @@ function aspectMini(v, label) {
     `<span style="left:8px;top:6px">${esc(label.toUpperCase())}</span><span style="right:8px;bottom:6px">SCREEN 16:9</span></div>`;
 }
 
+// ---------------------------------------------------------------- procedural menu SFX (matches games/ac2/port/launcher_sfx.cpp)
+const SFX = (() => {
+  const SR = 48000, TAU = Math.PI * 2;
+  let ctx = null, bufs = null;
+  const lastAt = {};
+  const smoothAtk = (t, a) => t <= 0 ? 0 : t >= a ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * t / a);
+  const smoothRel = (t, tot, r) => { const rem = tot - t; return rem <= 0 ? 0 : rem >= r ? 1 : 0.5 - 0.5 * Math.cos(Math.PI * rem / r); };
+  function addPulse(bl, br, p) {
+    const n0 = Math.round(p.s * SR), nLen = Math.round(p.d * SR), tot = bl.length, dt = 1 / SR;
+    const pan = p.pan || 0, panL = Math.cos((pan + 1) * Math.PI * 0.25) * Math.SQRT2, panR = Math.sin((pan + 1) * Math.PI * 0.25) * Math.SQRT2;
+    const det = p.det ?? 1.8, atk = p.atk ?? 0.0012, h2 = p.h2 ?? 0.25, h2r = p.h2r ?? 0.55;
+    const shr = p.shr ?? 2.756, sha = p.sha ?? 0.12, sht = p.sht ?? 0.0055, relS = Math.min(0.005, p.d * 0.22);
+    let phL = 0, phR = 0, phS = 0;
+    for (let i = 0; i < nLen; i++) {
+      const idx = n0 + i;
+      if (idx < 0 || idx >= tot) continue;
+      const t = i * dt, f = p.pt > 0 ? p.f1 + (p.f0 - p.f1) * Math.exp(-t / p.pt) : p.f1;
+      phL += TAU * (f - det * 0.5) * dt; phR += TAU * (f + det * 0.5) * dt; phS += TAU * (f * shr) * dt;
+      const rel = smoothRel(t, p.d, relS), a = smoothAtk(t, atk);
+      const e = a * Math.exp(-t / p.tau) * rel, e2 = a * Math.exp(-t / (p.tau * h2r)) * rel;
+      const es = smoothAtk(t, 0.0006) * Math.exp(-t / sht) * rel;
+      bl[idx] += p.amp * (Math.sin(phL) * e + h2 * Math.sin(2 * phL) * e2 + sha * Math.sin(phS) * es) * panL;
+      br[idx] += p.amp * (Math.sin(phR) * e + h2 * Math.sin(2 * phR) * e2 + sha * Math.sin(phS + 0.35) * es) * panR;
+    }
+  }
+  function addClick(bl, br, s, fHi, fLo, amp, tau = 0.0014) {
+    const dur = Math.max(0.005, tau * 5), n0 = Math.round(s * SR), nLen = Math.round(dur * SR), tot = bl.length, dt = 1 / SR;
+    let ph = 0;
+    for (let i = 0; i < nLen; i++) {
+      const idx = n0 + i;
+      if (idx < 0 || idx >= tot) continue;
+      const t = i * dt, f = fLo + (fHi - fLo) * Math.exp(-t / (tau * 0.85));
+      ph += TAU * f * dt;
+      const v = amp * smoothAtk(t, 0.00035) * Math.exp(-t / tau) * smoothRel(t, dur, 0.0012) * (0.75 * Math.sin(ph) + 0.25 * Math.sin(ph * 1.97));
+      bl[idx] += v; br[idx] += v;
+    }
+  }
+  function build(c, dur, peakTarget, fn) {
+    const n = Math.max(1, Math.round(dur * SR)), bl = new Float32Array(n), br = new Float32Array(n);
+    fn(bl, br);
+    let pk = 0;
+    for (let i = 0; i < n; i++) pk = Math.max(pk, Math.abs(bl[i]), Math.abs(br[i]));
+    const sc = pk > 1e-6 ? peakTarget / pk : 0;
+    const buf = c.createBuffer(2, n, SR), l = buf.getChannelData(0), r = buf.getChannelData(1);
+    for (let i = 0; i < n; i++) { l[i] = bl[i] * sc; r[i] = br[i] * sc; }
+    l[0] = r[0] = l[n - 1] = r[n - 1] = 0;
+    return buf;
+  }
+  function ensure() {
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return false;
+      try { ctx = new AC({sampleRate: SR}); } catch { try { ctx = new AC(); } catch { return false; } }
+      bufs = {
+        move: build(ctx, 0.036, 0.70, (l, r) => {
+          addClick(l, r, 0, 3800, 1550, 0.36, 0.0012);
+          addPulse(l, r, {s: 0, d: 0.036, f0: 1190, f1: 1046.5, pt: 0.0028, amp: 0.80, tau: 0.0088, atk: 0.0008, h2: 0.22, h2r: 0.45, shr: 2.76, sha: 0.10, sht: 0.0038, det: 2.0});
+        }),
+        step: build(ctx, 0.034, 0.68, (l, r) => {
+          addClick(l, r, 0, 4400, 1950, 0.34, 0.0011);
+          addPulse(l, r, {s: 0, d: 0.034, f0: 1540, f1: 1396.9, pt: 0.0025, amp: 0.78, tau: 0.0092, atk: 0.0008, h2: 0.24, h2r: 0.45, shr: 2.50, sha: 0.12, sht: 0.0040, det: 2.5});
+        }),
+        tab: build(ctx, 0.072, 0.74, (l, r) => {
+          addClick(l, r, 0, 3200, 1300, 0.24, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.040, f0: 960, f1: 880, pt: 0.003, amp: 0.55, tau: 0.012, atk: 0.001, h2: 0.22, sha: 0.10, sht: 0.005, pan: -0.15});
+          addClick(l, r, 0.022, 3900, 1700, 0.22, 0.0012);
+          addPulse(l, r, {s: 0.022, d: 0.050, f0: 1410, f1: 1318.5, pt: 0.003, amp: 0.80, tau: 0.017, atk: 0.001, h2: 0.26, sha: 0.14, sht: 0.006, pan: 0.15});
+        }),
+        confirm: build(ctx, 0.105, 0.80, (l, r) => {
+          addClick(l, r, 0, 3800, 1600, 0.28, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.052, f0: 1140, f1: 1046.5, pt: 0.003, amp: 0.65, tau: 0.015, atk: 0.001, h2: 0.30, shr: 2.76, sha: 0.15, sht: 0.006, pan: -0.08});
+          addClick(l, r, 0.030, 4500, 2000, 0.22, 0.0012);
+          addPulse(l, r, {s: 0.030, d: 0.075, f0: 1660, f1: 1568, pt: 0.0035, amp: 0.90, tau: 0.024, atk: 0.001, h2: 0.28, shr: 2.50, sha: 0.16, sht: 0.008, pan: 0.08});
+        }),
+        back: build(ctx, 0.092, 0.72, (l, r) => {
+          addClick(l, r, 0, 2900, 1150, 0.22, 0.0014);
+          addPulse(l, r, {s: 0, d: 0.044, f0: 1220, f1: 1174.7, pt: 0.003, amp: 0.58, tau: 0.013, atk: 0.0012, h2: 0.18, sha: 0.06, sht: 0.004, pan: 0.08});
+          addPulse(l, r, {s: 0.028, d: 0.064, f0: 830, f1: 784, pt: 0.004, amp: 0.78, tau: 0.022, atk: 0.0015, h2: 0.15, sha: 0.05, sht: 0.005, pan: -0.08});
+        }),
+        denied: build(ctx, 0.135, 0.72, (l, r) => {
+          for (const [s, fh, fl] of [[0, 290, 260], [0.056, 240, 215]]) {
+            addClick(l, r, s, 1750, 680, 0.18, 0.0018);
+            addPulse(l, r, {s, d: 0.055, f0: fh, f1: fl, pt: 0.004, amp: 0.70, tau: 0.017, atk: 0.0015, h2: 0.32, h2r: 0.7, shr: 1.414, sha: 0.20, sht: 0.014, det: 1.2});
+            addPulse(l, r, {s, d: 0.055, f0: fh * 1.19, f1: fl * 1.19, pt: 0.004, amp: 0.38, tau: 0.015, atk: 0.0015, h2: 0.18, sha: 0, det: 1.5});
+          }
+        }),
+        sortie: build(ctx, 0.250, 0.84, (l, r) => {
+          addClick(l, r, 0, 3400, 1300, 0.24, 0.0016);
+          addPulse(l, r, {s: 0, d: 0.120, f0: 135, f1: 261.63, pt: 0.055, amp: 0.36, tau: 0.055, atk: 0.004, h2: 0.18, sha: 0, det: 0.8});
+          addPulse(l, r, {s: 0, d: 0.085, f0: 550, f1: 523.25, pt: 0.004, amp: 0.58, tau: 0.026, atk: 0.0012, h2: 0.28, shr: 2.76, sha: 0.12, sht: 0.009, pan: -0.16});
+          addClick(l, r, 0.042, 4000, 1750, 0.22, 0.0013);
+          addPulse(l, r, {s: 0.042, d: 0.095, f0: 820, f1: 783.99, pt: 0.004, amp: 0.68, tau: 0.032, atk: 0.0012, h2: 0.28, shr: 2.76, sha: 0.14, sht: 0.010, pan: 0.16});
+          addClick(l, r, 0.084, 4800, 2100, 0.26, 0.0012);
+          addPulse(l, r, {s: 0.084, d: 0.166, f0: 1095, f1: 1046.5, pt: 0.004, amp: 0.85, tau: 0.052, atk: 0.0012, h2: 0.30, shr: 2.50, sha: 0.18, sht: 0.014, pan: -0.05, det: 2.8});
+          addPulse(l, r, {s: 0.084, d: 0.166, f0: 1620, f1: 1567.98, pt: 0.004, amp: 0.52, tau: 0.046, atk: 0.0015, h2: 0.18, sha: 0.10, sht: 0.012, pan: 0.05, det: 3.2});
+        }),
+      };
+    }
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    return true;
+  }
+  function volumeGain() {
+    const raw = S?.settings?.values?.master_volume;
+    const pct = Math.max(0, Math.min(100, Number.isFinite(+raw) ? +raw : 50));
+    const lvl = pct / 100;
+    return lvl * lvl;
+  }
+  function play(name) {
+    if (name === "move" || name === "step") {
+      const now = performance.now();
+      if (now - (lastAt[name] || 0) < 24) return;
+      lastAt[name] = now;
+    }
+    if (!ctx || !bufs?.[name]) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    if (ctx.state !== "running") return;
+    const gain = volumeGain();
+    if (gain <= 0) return;
+    const src = ctx.createBufferSource();
+    src.buffer = bufs[name];
+    const g = ctx.createGain();
+    g.gain.value = gain;
+    src.connect(g); g.connect(ctx.destination);
+    src.start();
+  }
+  addEventListener("pointerdown", ensure, {capture: true, passive: true});
+  addEventListener("keydown", ensure, {capture: true, passive: true});
+  return {play, unlock: ensure};
+})();
+
 // ---------------------------------------------------------------- selection and navigation
 function navItems() { return $$("[data-nav]", $("#" + screen)).filter(e => !e.closest("[hidden]")); }
 function applySel(focus) {
@@ -858,16 +988,18 @@ function applySel(focus) {
   if (focus || !a || a === document.body || !a.isConnected || !$("#" + screen).contains(a)) cur.focus({preventScroll: true});
   if (cur.matches(".set")) cur.scrollIntoView({block: "nearest"});
 }
-function select(el, focus = true) {
+function select(el, focus = true, silent = false) {
   const i = navItems().indexOf(el);
-  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; if (screen === "settings") binding = null; render(); }
+  if (i >= 0 && i !== sel[screen]) { sel[screen] = i; if (screen === "settings") binding = null; if (!silent) SFX.play("move"); render(); }
   if (focus) applySel(true);
 }
 function move(d) {
   const it = navItems();
   if (!it.length) return;
   binding = null;
-  sel[screen] = (sel[screen] + d + it.length) % it.length;
+  const next = (sel[screen] + d + it.length) % it.length;
+  if (next !== sel[screen]) SFX.play("move");
+  sel[screen] = next;
   render();
   applySel(true);
 }
@@ -889,7 +1021,9 @@ function show(s) {
 function switchTab(d) {
   const n = S ? tabs().length : 0;
   if (!n) return;
-  tab = (tab + d + n) % n; sel.settings = 0; binding = null;
+  const next = (tab + d + n) % n;
+  if (next !== tab) SFX.play("tab");
+  tab = next; sel.settings = 0; binding = null;
   render(); applySel(true);
 }
 
@@ -908,18 +1042,20 @@ function stepRow(key, d) {
     let i = r.values.indexOf(val(r));
     if (i < 0) i = Math.max(0, r.values.indexOf(r.default));
     setValue(key, r.values[(i + d + r.values.length) % r.values.length]);
+    if (r.values.length > 1) SFX.play("step");
   } else if (r.kind === "slider") {
     const cur = Number.isFinite(+val(r)) ? +val(r) : +r.default;
     const next = Math.max(r.min, Math.min(r.max, r.min + Math.round((cur + d * r.step - r.min) / r.step) * r.step));
-    if (next !== cur) setValue(key, String(next));
+    if (next !== cur) { setValue(key, String(next)); SFX.play("step"); }
   }
 }
-function resetRow(r) { if (r && r.key in S.settings.values) setValue(r.key, null); }
+function resetRow(r) { if (r && r.key in S.settings.values) { setValue(r.key, null); SFX.play("confirm"); } }
 
 // ---------------------------------------------------------------- actions
 async function checkDisc(path) {
   path = (path || "").trim();
-  if (!path) return flash("Type the path to your disc image, or use BROWSE.", true);
+  if (!path) { SFX.play("denied"); return flash("Type the path to your disc image, or use BROWSE.", true); }
+  SFX.play("confirm");
   flash("Checking the disc.", false, 20000);
   const j = await post("disc", {path});
   if (j && j.disc) {
@@ -930,20 +1066,25 @@ async function checkDisc(path) {
 }
 const ACT = {
   async play() {
-    if (!S.ready) return flash(nextStep().text, nextStep().bad);
+    if (!S.ready) { SFX.play("denied"); return flash(nextStep().text, nextStep().bad); }
+    SFX.play("sortie");
     if (!(await post("play"))) return;
     flash("Starting the game.");
-    await ACT.exit();     // the game runs in its own session, so closing the launcher leaves it running
+    await new Promise(r => setTimeout(r, 200));
+    await ACT.exit(null, true);     // the game runs in its own session, so closing the launcher leaves it running
   },
-  assembly() { show(S.build.running ? "build" : "setup"); },
-  go(el) { show(el.dataset.to); },
-  async exit() {
+  assembly() { SFX.play("confirm"); show(S.build.running ? "build" : "setup"); },
+  go(el) { SFX.play("confirm"); show(el.dataset.to); },
+  async exit(_el, silent = false) {
+    if (!silent) SFX.play("back");
     if (!(await post("exit"))) return;
     exited = true; render();
+    if (!silent) await new Promise(r => setTimeout(r, 90));
     window.close();
   },
   check() { checkDisc($("#s-path").value); },
   async browse() {
+    SFX.play("confirm");
     const j = await post("disc/browse");
     if (!j) return;
     if (!j.path) return flash("No file chosen. You can also type the path and press CHECK.");
@@ -951,66 +1092,84 @@ const ACT = {
     checkDisc(j.path);
   },
   async build(el) {
-    if (el.getAttribute("aria-disabled") === "true")
+    if (el.getAttribute("aria-disabled") === "true") {
+      SFX.play("denied");
       return flash(S.game_running ? "Close the game before building." : "Check your disc image first.", true);
+    }
+    SFX.play("confirm");
     if (await post("build", {from: el.dataset.from})) { S.build.running = true; show("build"); }
   },
-  stop() { post("build/stop"); },
-  open(el) { post("open", {what: el.dataset.what}); },
+  stop() { SFX.play("back"); post("build/stop"); },
+  open(el) { SFX.play("confirm"); post("open", {what: el.dataset.what}); },
   hd() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const r = findRow("hd_textures");
-    if (r) setValue(r.key, isOn(val(r)) ? "off" : "on");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
   },
   hdscale() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const hd = findRow("hd_textures"), r = findRow("hd_texture_scale");
-    if (!r || (hd && !isOn(val(hd)))) return;
+    if (!r || (hd && !isOn(val(hd)))) { SFX.play("denied"); return; }
     setValue(r.key, val(r) === "4x" ? "2x" : "4x");
+    SFX.play("step");
   },
   tp() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const r = findRow("texture_pack");
-    if (r) setValue(r.key, isOn(val(r)) ? "off" : "on");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
   },
   savedir() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const r = allRows().find(x => x.kind === "path" && x.screen === "mods");
     if (!r) return;
     const v = $("#m-dir").value.trim();
     dirty.dir = false;
     setValue(r.key, v === "" ? null : v);
+    SFX.play("confirm");
   },
   row(el) {
-    if (S.settings.locked) return flash(LOCKED);
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const r = findRow(el.dataset.key);
     if (!r) return;
-    if (r.kind === "key") { binding = r.key; render(); }
+    if (r.kind === "key") { binding = r.key; SFX.play("confirm"); render(); }
     else stepRow(r.key, 1);
   },
   step(el) {
     const row = el.closest(".set");
-    select(row);
-    if (S.settings.locked) return flash(LOCKED);
+    select(row, true, true);
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     stepRow(row.dataset.key, +el.dataset.d);
   },
   async resettab() {
-    if (S.settings.locked) return flash(LOCKED);
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
     const t = curTab();
+    SFX.play("confirm");
     const j = t && await post("settings/defaults", {tab: t.id});
     if (j && j.settings) { S.settings = j.settings; render(); flash(`${t.title} settings are back to their defaults.`); }
   },
   tab(el) { switchTab(+el.dataset.d); },
-  tabto(el) { tab = +el.dataset.i; sel.settings = 0; binding = null; render(); applySel(true); },
-  async updateCheck() {
+  tabto(el) {
+    const next = +el.dataset.i;
+    if (next !== tab) SFX.play("tab");
+    tab = next; sel.settings = 0; binding = null; render(); applySel(true);
+  },
+  async updateCheck(el) {
+    if (el) SFX.play("confirm");
     const j = await post("update/check");
     if (j && j.update) { S.update = j.update; render(); }
   },
   async updateInstall() {
+    SFX.play("confirm");
     const j = await post("update/install");
     if (j && j.update) { S.update = j.update; render(); }
   },
   async updateCancel() {
+    SFX.play("back");
     await post("update/cancel");
     flash("Cancelling download…");
   },
   async updateOpen() {
+    SFX.play("confirm");
     const j = await post("update/open");
     if (j) flash("Opened GitHub releases in your browser.");
   },
@@ -1025,14 +1184,14 @@ function activate(el) {
 // Pad, keyboard and mouse all end up here.
 function act(a) {
   if (!S) return;
-  if (binding) { if (a === "back") { binding = null; render(); } return; }
+  if (binding) { if (a === "back") { binding = null; SFX.play("back"); render(); } return; }
   if (a === "up" || a === "down") return move(a === "up" ? -1 : 1);
-  if (a === "back") { if (screen !== "title") show("title"); return; }
+  if (a === "back") { if (screen !== "title") { SFX.play("back"); show("title"); } return; }
   const cur = navItems()[sel[screen]];
   if (a === "select") return cur && activate(cur);
   if (screen === "settings") {
-    if (a === "left" || a === "right") { if (cur && cur.dataset.key) { if (S.settings.locked) return flash(LOCKED); stepRow(cur.dataset.key, a === "left" ? -1 : 1); } return; }
-    if (a === "default") { if (S.settings.locked) return flash(LOCKED); return resetRow(selRow()); }
+    if (a === "left" || a === "right") { if (cur && cur.dataset.key) { if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); } stepRow(cur.dataset.key, a === "left" ? -1 : 1); } return; }
+    if (a === "default") { if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); } return resetRow(selRow()); }
     if (a === "tabPrev" || a === "tabNext") return switchTab(a === "tabPrev" ? -1 : 1);
     return;
   }
@@ -1046,11 +1205,12 @@ addEventListener("keydown", e => {
   if (!S) return;
   if (binding) {                       // waiting for a key for a KEYBOARD row (before the modifier check: Ctrl and Alt bind)
     e.preventDefault();
-    if (e.code === "Escape") { binding = null; render(); return; }
+    if (e.code === "Escape") { binding = null; SFX.play("back"); render(); return; }
     const name = S.catalog.key_names?.[e.code];
-    if (!name) { flash(`The game can't use ${e.code || e.key}. Try another key, or Esc to cancel.`, true); return; }
+    if (!name) { SFX.play("denied"); flash(`The game can't use ${e.code || e.key}. Try another key, or Esc to cancel.`, true); return; }
     const k = binding; binding = null;
     setValue(k, name);
+    SFX.play("confirm");
     return;
   }
   if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1071,7 +1231,7 @@ document.addEventListener("click", e => {
   if (!el || el.tagName === "INPUT") return;
   if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
   e.preventDefault();
-  if (el.matches("[data-nav]")) select(el);
+  if (el.matches("[data-nav]")) select(el, true, true);
   activate(el);
 });
 document.addEventListener("mouseover", e => {      // hovering a menu item or a setting selects it, as on a console
@@ -1099,7 +1259,7 @@ function padLoop(now) {
       if (on && !h) {
         const ps = detectGamepadStyle(gp.id);
         if (lastInputKind !== "gamepad" || lastPadStyle !== ps) { lastInputKind = "gamepad"; lastPadStyle = ps; render(); }
-        held[k] = now + 400; act(a);
+        held[k] = now + 400; SFX.unlock(); act(a);
       }
       else if (on && REPEATS.has(a) && now >= h) { held[k] = now + 110; act(a); }
       else if (!on) delete held[k];

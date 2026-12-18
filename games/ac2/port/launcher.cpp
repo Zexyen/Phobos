@@ -31,6 +31,7 @@
 
 #include "affogato_ui.h"
 #include "github_updater.h"
+#include "launcher_sfx.h"
 #include "prompts.h"
 
 #include "ps2host/disc.h"
@@ -463,6 +464,7 @@ public:
 
     bool Run() {
         ps2host::BeginLauncherWindow("Phobos \xc2\xb7 Affogato Launcher", 16.0f / 9.0f);
+        ui::ScopedLauncherSfx scoped_sfx;
 
         std::array<bool, ui::kNavInputs> before{};
         std::array<std::chrono::steady_clock::time_point, ui::kNavInputs> next_repeat{};
@@ -568,6 +570,9 @@ public:
             if (!disc_.path.empty() && ps2host::Setting("disc", "") != disc_.path) {
                 ps2host::SetSetting("disc", disc_.path);
             }
+            ui::WaitLauncherSfxDrain(260);
+        } else if (done_) {
+            ui::WaitLauncherSfxDrain(110);
         }
         return start_game_;
     }
@@ -815,11 +820,13 @@ private:
 
     void TriggerSortie() {
         if (!Ready()) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
             bool bad = false;
             const std::string msg = NextStepText(&bad);
             Flash(msg, bad);
             return;
         }
+        ui::PlayLauncherSfx(ui::LauncherSfxCue::kSortie);
         start_game_ = true;
         done_ = true;
     }
@@ -887,22 +894,26 @@ private:
             if (repeated[ui::kUp]) {
                 title_sel_ = (title_sel_ + kTitleItems - 1) % kTitleItems;
                 user_moved_title_ = true;
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
             }
             if (repeated[ui::kDown]) {
                 title_sel_ = (title_sel_ + 1) % kTitleItems;
                 user_moved_title_ = true;
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
             }
             if (edge[ui::kAccept]) ActivateTitleItem(title_sel_);
 
             if (has_mouse) {
+                const bool clicked = (m_pressed & 1u) != 0;
                 for (int i = 0; i < kTitleItems; ++i) {
                     const ui::RectF r = TitleMenuItemRect(i);
                     if (r.Contains(mx, my)) {
-                        if (m_moved) {
+                        if (m_moved && !clicked && i != title_sel_) {
                             title_sel_ = i;
                             user_moved_title_ = true;
+                            ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
                         }
-                        if (m_pressed & 1u) {
+                        if (clicked) {
                             title_sel_ = i;
                             user_moved_title_ = true;
                             ActivateTitleItem(i);
@@ -918,24 +929,42 @@ private:
             const int count = Ready() ? 4 : 2;  // 0: BROWSE, 1: CHECK, 2: READY FOR SORTIE, 3: SORTIE
             setup_sel_ = std::clamp(setup_sel_, 0, count - 1);
             if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                 ShowScreen(Screen::kTitle);
                 return;
             }
-            if (repeated[ui::kUp] || repeated[ui::kLeft]) setup_sel_ = (setup_sel_ + count - 1) % count;
-            if (repeated[ui::kDown] || repeated[ui::kRight]) setup_sel_ = (setup_sel_ + 1) % count;
+            if (repeated[ui::kUp] || repeated[ui::kLeft]) {
+                const int next = (setup_sel_ + count - 1) % count;
+                if (next != setup_sel_) {
+                    setup_sel_ = next;
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                }
+            }
+            if (repeated[ui::kDown] || repeated[ui::kRight]) {
+                const int next = (setup_sel_ + 1) % count;
+                if (next != setup_sel_) {
+                    setup_sel_ = next;
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                }
+            }
             if (edge[ui::kAccept]) ActivateSetupItem(setup_sel_);
 
             if (has_mouse) {
+                const bool clicked = (m_pressed & 1u) != 0;
                 const ui::RectF back_btn = back_hint_rect();
-                if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
+                if (clicked && back_btn.Contains(mx, my)) {
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                     ShowScreen(Screen::kTitle);
                     return;
                 }
                 for (int i = 0; i < count; ++i) {
                     const ui::RectF r = SetupButtonRect(i);
                     if (r.Contains(mx, my)) {
-                        if (m_moved) setup_sel_ = i;
-                        if (m_pressed & 1u) {
+                        if (m_moved && !clicked && i != setup_sel_) {
+                            setup_sel_ = i;
+                            ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                        }
+                        if (clicked) {
                             setup_sel_ = i;
                             ActivateSetupItem(i);
                         }
@@ -949,26 +978,38 @@ private:
         if (screen_ == Screen::kMods) {
             constexpr int kModsItems = 4;  // 0: HD toggle, 1: HD scale, 2: Custom pack toggle, 3: Open folder
             if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                 ShowScreen(Screen::kTitle);
                 return;
             }
-            if (repeated[ui::kUp]) mods_sel_ = (mods_sel_ + kModsItems - 1) % kModsItems;
-            if (repeated[ui::kDown]) mods_sel_ = (mods_sel_ + 1) % kModsItems;
+            if (repeated[ui::kUp]) {
+                mods_sel_ = (mods_sel_ + kModsItems - 1) % kModsItems;
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+            }
+            if (repeated[ui::kDown]) {
+                mods_sel_ = (mods_sel_ + 1) % kModsItems;
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+            }
             if (edge[ui::kAccept] || ((edge[ui::kLeft] || edge[ui::kRight]) && mods_sel_ < 3)) {
                 ActivateModsItem(mods_sel_);
             }
 
             if (has_mouse) {
+                const bool clicked = (m_pressed & 1u) != 0;
                 const ui::RectF back_btn = back_hint_rect();
-                if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
+                if (clicked && back_btn.Contains(mx, my)) {
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                     ShowScreen(Screen::kTitle);
                     return;
                 }
                 for (int i = 0; i < kModsItems; ++i) {
                     const ui::RectF r = ModsItemRect(i);
                     if (r.Contains(mx, my)) {
-                        if (m_moved) mods_sel_ = i;
-                        if (m_pressed & 1u) {
+                        if (m_moved && !clicked && i != mods_sel_) {
+                            mods_sel_ = i;
+                            ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                        }
+                        if (clicked) {
                             mods_sel_ = i;
                             ActivateModsItem(i);
                         }
@@ -983,6 +1024,7 @@ private:
             const int count = UpdateButtonCount();
             update_sel_ = std::clamp(update_sel_, 0, std::max(0, count - 1));
             if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                 if (update_installing_) {
                     update_cancel_.store(true);
                     Flash("Cancelling download...");
@@ -992,14 +1034,22 @@ private:
                 return;
             }
             if (count > 1) {
-                if (repeated[ui::kUp] || repeated[ui::kLeft]) update_sel_ = (update_sel_ + count - 1) % count;
-                if (repeated[ui::kDown] || repeated[ui::kRight]) update_sel_ = (update_sel_ + 1) % count;
+                if (repeated[ui::kUp] || repeated[ui::kLeft]) {
+                    update_sel_ = (update_sel_ + count - 1) % count;
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                }
+                if (repeated[ui::kDown] || repeated[ui::kRight]) {
+                    update_sel_ = (update_sel_ + 1) % count;
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                }
             }
             if (edge[ui::kAccept]) ActivateUpdateItem(update_sel_);
 
             if (has_mouse) {
+                const bool clicked = (m_pressed & 1u) != 0;
                 const ui::RectF back_btn = back_hint_rect();
-                if ((m_pressed & 1u) && back_btn.Contains(mx, my)) {
+                if (clicked && back_btn.Contains(mx, my)) {
+                    ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                     if (update_installing_) {
                         update_cancel_.store(true);
                         Flash("Cancelling download...");
@@ -1011,8 +1061,11 @@ private:
                 for (int i = 0; i < count; ++i) {
                     const ui::RectF r = UpdateButtonRect(i, count);
                     if (r.Contains(mx, my)) {
-                        if (m_moved) update_sel_ = i;
-                        if (m_pressed & 1u) {
+                        if (m_moved && !clicked && i != update_sel_) {
+                            update_sel_ = i;
+                            ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
+                        }
+                        if (clicked) {
                             update_sel_ = i;
                             ActivateUpdateItem(i);
                         }
@@ -1026,11 +1079,27 @@ private:
     void ActivateTitleItem(int idx) {
         switch (idx) {
             case 0: TriggerSortie(); break;
-            case 1: ShowScreen(Screen::kSetup); break;
-            case 2: ShowScreen(Screen::kMods); break;
-            case 3: ShowScreen(Screen::kSettings); break;
-            case 4: ShowScreen(Screen::kUpdate); break;
-            case 5: start_game_ = false; done_ = true; break;
+            case 1:
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+                ShowScreen(Screen::kSetup);
+                break;
+            case 2:
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+                ShowScreen(Screen::kMods);
+                break;
+            case 3:
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+                ShowScreen(Screen::kSettings);
+                break;
+            case 4:
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+                ShowScreen(Screen::kUpdate);
+                break;
+            case 5:
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
+                start_game_ = false;
+                done_ = true;
+                break;
         }
     }
 
@@ -1050,40 +1119,57 @@ private:
         if (managed_by_recomplauncher_) {
             const std::string url = ReleasesUrl();
             if (!url.empty() && updater::OpenUrlWithOs(url)) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
                 Flash("Opened GitHub releases in your browser.");
             } else {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
                 Flash("Could not open browser for " + url, true);
             }
             return;
         }
         if (update_installing_) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
             update_cancel_.store(true);
             Flash("Cancelling download...");
             return;
         }
         if (idx == 0) {
-            if (update_checking_) return;
+            if (update_checking_) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
+                return;
+            }
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
             Flash("Checking GitHub for updates...");
             StartUpdateCheck();
         } else if (idx == 1) {
             const std::string url = ReleasesUrl();
             if (!url.empty() && updater::OpenUrlWithOs(url)) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
                 Flash("Opened GitHub releases in your browser.");
             } else {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
                 Flash("Could not open browser for " + url, true);
             }
         } else if (idx == 2 && CanStartUpdateNow()) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
             StartUpdateInstall();
         }
     }
 
     void ActivateSetupItem(int idx) {
         if (idx == 0) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
             StartBrowseDisc();
         } else if (idx == 1) {
-            if (disc_.path.empty()) Flash("Use BROWSE to choose your disc image.", true);
-            else StartVerifyDisc(disc_.path, /*auto_save=*/true);
+            if (disc_.path.empty()) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
+                Flash("Use BROWSE to choose your disc image.", true);
+            } else {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
+                StartVerifyDisc(disc_.path, /*auto_save=*/true);
+            }
         } else if (idx == 2 && Ready()) {
+            ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
             title_sel_ = 0;
             user_moved_title_ = false;
             ShowScreen(Screen::kTitle);
@@ -1097,6 +1183,7 @@ private:
             if (const ui::CatalogRow* r = ui::FindCatalogRow("hd_textures")) {
                 const bool on = ui::IsOnValue(ui::CurrentSettingValue(*r, true));
                 ui::ApplySetting(*r, on ? "off" : "on", true);
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kStep);
             }
         } else if (idx == 1) {
             const ui::CatalogRow* hd = ui::FindCatalogRow("hd_textures");
@@ -1104,17 +1191,23 @@ private:
             if (sc && (!hd || ui::IsOnValue(ui::CurrentSettingValue(*hd, true)))) {
                 const std::string cur = ui::CurrentSettingValue(*sc, true);
                 ui::ApplySetting(*sc, cur == "4x" ? "2x" : "4x", true);
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kStep);
+            } else {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
             }
         } else if (idx == 2) {
             if (const ui::CatalogRow* r = ui::FindCatalogRow("texture_pack")) {
                 const bool on = ui::IsOnValue(ui::CurrentSettingValue(*r, true));
                 ui::ApplySetting(*r, on ? "off" : "on", true);
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kStep);
             }
         } else if (idx == 3) {
             const std::string dir = ResolveTextureDir(*ctx_);
             if (ps2host::OpenFolderWithOs(dir)) {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
                 Flash("Opened texture pack folder.");
             } else {
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
                 Flash("Could not open folder: " + dir, true);
             }
             RefreshTextureCount(true);
