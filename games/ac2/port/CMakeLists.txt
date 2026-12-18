@@ -74,6 +74,7 @@ ps2_add_port(ac2
     SOURCES ${CMAKE_CURRENT_LIST_DIR}/overrides.cpp
             ${CMAKE_CURRENT_LIST_DIR}/controls.cpp
             ${CMAKE_CURRENT_LIST_DIR}/cutscene_skip.cpp
+            ${CMAKE_CURRENT_LIST_DIR}/fast_save.cpp
             ${CMAKE_CURRENT_LIST_DIR}/github_updater.cpp
             ${CMAKE_CURRENT_LIST_DIR}/high_fps.cpp
             ${CMAKE_CURRENT_LIST_DIR}/launcher.cpp
