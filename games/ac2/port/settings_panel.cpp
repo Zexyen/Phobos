@@ -24,6 +24,7 @@
 
 #include "affogato_ui.h"
 #include "controls.h"
+#include "hd_fonts.h"
 #include "launcher_sfx.h"
 #include "prompts.h"
 #include "sound/spatial.h"
@@ -880,6 +881,7 @@ static bool RowVisible(const CatalogRow& r, bool launcher_mode) {
     }
     if (std::strcmp(r.key, "hd_textures") == 0 || std::strcmp(r.key, "hd_texture_scale") == 0)
         return ps2host::texture_pack::UpscaleAvailable();
+    if (std::strcmp(r.key, "hd_fonts") == 0) return true;
     if (std::strcmp(r.key, "texture_pack") == 0) return ps2host::texture_pack::Count() > 0;
     if (r.screen && r.screen[0] != '\0') return false;
     if (ps2host::OnPhone()) {
@@ -916,11 +918,13 @@ std::string CurrentSettingValue(const CatalogRow& r, bool launcher_mode) {
     if (!launcher_mode) {
         if (k == "hd_textures") return NormalizeBool(ps2host::texture_pack::UpscaleEnabled());
         if (k == "hd_texture_scale") return ps2host::texture_pack::UpscaleScale() == 2u ? "2x" : "4x";
+        if (k == "hd_fonts") return NormalizeBool(ac2::HdFontsEnabled());
         if (k == "texture_pack") return NormalizeBool(ps2host::texture_pack::Enabled());
         if (k == "master_volume") return std::to_string(ps2host::AudioVolume());
         if (k == "audio_mode") return ac2::sound::spatial::AudioModeName(ac2::sound::spatial::ActiveMode());
     } else {
         if (k == "hd_textures") return NormalizeBool(ps2host::SettingOn("hd_textures", true));
+        if (k == "hd_fonts") return NormalizeBool(ps2host::SettingOn("hd_fonts", true));
         if (k == "texture_pack") return NormalizeBool(ps2host::SettingOn("texture_pack", true));
         if (k == "audio_mode") return ac2::sound::spatial::AudioModeName(ac2::sound::spatial::ParseAudioMode(ps2host::Setting("audio_mode", "stereo")));
     }
@@ -1002,6 +1006,10 @@ void ApplySetting(const CatalogRow& r, const std::string& v, bool launcher_mode)
     } else if (k == "hd_texture_scale") {
         if (!launcher_mode) ps2host::texture_pack::SetUpscaleScale(v == "2x" ? 2u : 4u);
         ps2host::SetSetting("hd_texture_scale", v);
+    } else if (k == "hd_fonts") {
+        const bool on = IsOnValue(v);
+        if (!launcher_mode) ac2::SetHdFontsEnabled(on);
+        ps2host::SetSettingOn("hd_fonts", on);
     } else if (k == "texture_pack") {
         const bool on = IsOnValue(v);
         if (!launcher_mode) ps2host::texture_pack::SetEnabled(on);

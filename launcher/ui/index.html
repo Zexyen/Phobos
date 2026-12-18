@@ -307,9 +307,10 @@ button.row.sel{background:linear-gradient(90deg,rgba(63,180,255,.3),transparent)
       <p id="m-where"></p>
     </div>
     <div class="panel main" style="padding:20px 26px;overflow-y:auto">
-      <div class="label">BUILT-IN MOD<span>GPU UPSCALER</span></div>
+      <div class="label">BUILT-IN MODS<span>GPU + FONTS</span></div>
       <button class="row" data-nav data-act="hd" id="m-hd" role="switch"><span class="sw" id="m-hd-sw"><i></i></span><span><span class="nm" style="display:block">HD Texture Pack<span class="chip">BUILT-IN</span></span><span class="nt">Upscales all decoded textures on the GPU (no extra disc assets needed).</span></span><span class="right" id="m-hd-state"></span></button>
       <button class="row" data-nav data-act="hdscale" id="m-hd-scale"><span class="nm">Upscale resolution</span><span class="nt" style="margin-left:10px">4× is sharpest; 2× uses less VRAM</span><span class="right" id="m-hd-scale-val"></span></button>
+      <button class="row" data-nav data-act="hf" id="m-hf" role="switch"><span class="sw" id="m-hf-sw"><i></i></span><span><span class="nm" style="display:block">HD UI Fonts (Phobos Type)<span class="chip">BUILT-IN</span></span><span class="nt">Replaces low-res PS2 menu, dialogue, and HUD fonts with custom HD typography.</span></span><span class="right" id="m-hf-state"></span></button>
       <div class="label" style="margin-top:18px">CUSTOM TEXTURE PACK<span>PCSX2 FORMAT</span></div>
       <button class="row" data-nav data-act="tp" id="m-tp" role="switch"><span class="sw" id="m-sw"><i></i></span><span><span class="nm" style="display:block">Use custom texture pack</span><span class="nt">Overrides built-in HD textures with PNG/DDS files in the pack folder.</span></span></button>
       <div class="label" style="margin-top:14px"><label for="m-dir">PACK FOLDER</label></div>
@@ -553,10 +554,11 @@ function renderTitle() {
   play.setAttribute("aria-disabled", String(!S.ready));
   const hd = findRow("hd_textures"), hdOn = hd ? isOn(val(hd)) : true;
   const hdSc = findRow("hd_texture_scale"), hdScale = hdSc ? val(hdSc).toUpperCase() : "4X";
+  const hf = findRow("hd_fonts"), hfOn = hf ? isOn(val(hf)) : true;
   const tp = findRow("texture_pack"), tpOn = tp ? isOn(val(tp)) : true;
   const tag = $("#t-tag");
-  setText(tag, hdOn ? `HD ${hdScale}` : (tpOn && S.texture_pack.files > 0 ? "PACK" : "OFF"));
-  tag.classList.toggle("off", !hdOn && !(tpOn && S.texture_pack.files > 0));
+  setText(tag, hdOn ? `HD ${hdScale}` : (hfOn ? "HD FONT" : (tpOn && S.texture_pack.files > 0 ? "PACK" : "OFF")));
+  tag.classList.toggle("off", !hdOn && !hfOn && !(tpOn && S.texture_pack.files > 0));
 
   const u = S.update, utag = $("#t-utag");
   let utext = "", ucls = "tag";
@@ -679,10 +681,11 @@ function renderBuild() {
 
 function renderMods() {
   const tp = S.texture_pack, tpRow = findRow("texture_pack"), dirRow = allRows().find(r => r.kind === "path" && r.screen === "mods" && shownRow(r));
-  const hdRow = findRow("hd_textures"), hdScaleRow = findRow("hd_texture_scale");
+  const hdRow = findRow("hd_textures"), hdScaleRow = findRow("hd_texture_scale"), hfRow = findRow("hd_fonts");
   const hdOn = hdRow ? isOn(val(hdRow)) : true;
   const hdScale = hdScaleRow ? val(hdScaleRow).toUpperCase() : "4X";
-  const hdEl = $("#m-hd"), hdScaleEl = $("#m-hd-scale");
+  const hfOn = hfRow ? isOn(val(hfRow)) : true;
+  const hdEl = $("#m-hd"), hdScaleEl = $("#m-hd-scale"), hfEl = $("#m-hf");
   hdEl.hidden = !hdRow;
   if (hdRow) {
     $("#m-hd-sw").classList.toggle("on", hdOn);
@@ -695,6 +698,13 @@ function renderMods() {
     hdScaleEl.classList.toggle("wait", !hdOn);
     hdScaleEl.setAttribute("aria-disabled", String(S.settings.locked || !hdOn));
     setText($("#m-hd-scale-val"), hdScale);
+  }
+  hfEl.hidden = !hfRow;
+  if (hfRow) {
+    $("#m-hf-sw").classList.toggle("on", hfOn);
+    hfEl.setAttribute("aria-checked", String(hfOn));
+    hfEl.setAttribute("aria-disabled", String(S.settings.locked));
+    setText($("#m-hf-state"), hfOn ? "ON" : "OFF");
   }
   setText($("#m-where"), tp.exists ? `${tp.files} custom pack file${tp.files === 1 ? "" : "s"} found.` : "No custom pack folder yet. OPEN FOLDER creates it.");
   const t = $("#m-tp");
@@ -1112,6 +1122,11 @@ const ACT = {
     if (!r || (hd && !isOn(val(hd)))) { SFX.play("denied"); return; }
     setValue(r.key, val(r) === "4x" ? "2x" : "4x");
     SFX.play("step");
+  },
+  hf() {
+    if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
+    const r = findRow("hd_fonts");
+    if (r) { setValue(r.key, isOn(val(r)) ? "off" : "on"); SFX.play("step"); }
   },
   tp() {
     if (S.settings.locked) { SFX.play("denied"); return flash(LOCKED); }
