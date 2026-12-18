@@ -1,7 +1,7 @@
 {
   "name": "Armored Core 2 (SLUS-20014)",
   "title": "Armored Core 2",
-  "version": "0.1.5",
+  "version": "0.1.6",
   "iso": "../../Armored Core 2 (USA).iso",
   "executable": "SLUS_200.14",
   "executable_sha256": "5d0d74f418a60c3e71b8ab082a63935c10ad06efe5a4f9328105229ff0f7a50e",
