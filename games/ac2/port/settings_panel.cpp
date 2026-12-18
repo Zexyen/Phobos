@@ -24,6 +24,7 @@
 
 #include "affogato_ui.h"
 #include "controls.h"
+#include "launcher_sfx.h"
 #include "prompts.h"
 #include "widescreen.h"
 
@@ -1326,10 +1327,13 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     DrawTextCenteredV(cv, kRajdhani600, foot_px, S(0.6f), foot_left, l.foot.x, l.foot.y, l.foot.h, kMute, left_max_w);
 }
 
-static void SwitchSettingsTab(SettingsScreenState& st, const std::vector<ActiveTab>& tabs, int step) {
+static void SwitchSettingsTab(SettingsScreenState& st, const std::vector<ActiveTab>& tabs, int step,
+                              bool launcher_mode) {
     if (tabs.empty()) return;
     const int n = int(tabs.size());
-    st.tab = ((st.tab + step) % n + n) % n;
+    const int next = ((st.tab + step) % n + n) % n;
+    if (launcher_mode && next != st.tab) PlayLauncherSfx(LauncherSfxCue::kTab);
+    st.tab = next;
     st.sel = 0;
     st.scroll = 0;
     st.binding = -1;
@@ -1345,6 +1349,7 @@ static void StepSettingsRow(SettingsScreenState& st, const ActiveTab& cur, int s
         st.binding = st.sel;
         st.binding_armed = false;
         st.binding_until = st.tick + 6 * 60;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kConfirm);
         return;
     }
     if (row.kind == SettingKind::kSlider) {
@@ -1353,7 +1358,10 @@ static void StepSettingsRow(SettingsScreenState& st, const ActiveTab& cur, int s
             row.min_val + int(std::lround(float(cur_i + step * row.step_val - row.min_val) / float(row.step_val))) *
                               row.step_val;
         const int next = std::clamp(snapped, row.min_val, row.max_val);
-        if (next != cur_i) ApplySetting(row, std::to_string(next), launcher_mode);
+        if (next != cur_i) {
+            ApplySetting(row, std::to_string(next), launcher_mode);
+            if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kStep);
+        }
         return;
     }
     if (row.kind == SettingKind::kChoice && row.value_count > 0) {
@@ -1367,12 +1375,14 @@ static void StepSettingsRow(SettingsScreenState& st, const ActiveTab& cur, int s
         }
         const int next = ((at + step) % row.value_count + row.value_count) % row.value_count;
         ApplySetting(row, row.values[next], launcher_mode);
+        if (launcher_mode && row.value_count > 1) PlayLauncherSfx(LauncherSfxCue::kStep);
     }
 }
 
 static void ResetSettingsTab(SettingsScreenState& st, const ActiveTab& cur, bool launcher_mode) {
     for (const CatalogRow* r : cur.rows) ResetSetting(*r, launcher_mode);
     FlashState(st, std::string(cur.tab->title) + " settings are back to their defaults.");
+    if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kConfirm);
     std::fprintf(stderr, "[settings] reset tab %s\n", cur.tab->title);
 }
 
@@ -1381,12 +1391,13 @@ static void ResetSettingsRow(SettingsScreenState& st, const ActiveTab& cur, bool
         const CatalogRow& row = *cur.rows[std::size_t(st.sel)];
         ResetSetting(row, launcher_mode);
         FlashState(st, std::string(row.label) + " reset to default.");
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kConfirm);
     } else {
         ResetSettingsTab(st, cur, launcher_mode);
     }
 }
 
-static void AwaitSettingsKeyBinding(SettingsScreenState& st, const ActiveTab& cur, bool cancel) {
+static void AwaitSettingsKeyBinding(SettingsScreenState& st, const ActiveTab& cur, bool cancel, bool launcher_mode) {
     if (st.binding < 0 || st.binding >= int(cur.rows.size())) {
         st.binding = -1;
         return;
@@ -1394,6 +1405,7 @@ static void AwaitSettingsKeyBinding(SettingsScreenState& st, const ActiveTab& cu
     const CatalogRow& row = *cur.rows[std::size_t(st.binding)];
     if (cancel || st.tick > st.binding_until) {
         st.binding = -1;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
         return;
     }
     if (!(ps2host::WindowFocused() || ps2host::KeysScripted())) return;
@@ -1403,6 +1415,7 @@ static void AwaitSettingsKeyBinding(SettingsScreenState& st, const ActiveTab& cu
     }
     if (ps2host::HostKeyDown(VK_ESCAPE)) {
         st.binding = -1;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
         return;
     }
     for (int vk : ps2host::bindings::BindableKeys()) {
@@ -1419,6 +1432,7 @@ static void AwaitSettingsKeyBinding(SettingsScreenState& st, const ActiveTab& cu
             std::fprintf(stderr, "[settings] %s = %s\n", row.key, kname ? kname : "?");
         }
         st.binding = -1;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kConfirm);
         return;
     }
 }
@@ -1427,25 +1441,40 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
                          const std::array<bool, kNavInputs>& repeated, bool has_mouse, float mx, float my, u32 m_held,
                          u32 m_pressed, float m_wheel, bool m_moved, int stage_w, int stage_h) {
     const std::vector<ActiveTab> tabs = BuildSettingsTabs(launcher_mode);
-    if (tabs.empty()) return edge[kBack];
+    if (tabs.empty()) {
+        if (edge[kBack]) {
+            if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
+            return true;
+        }
+        return false;
+    }
     st.tab = std::clamp(st.tab, 0, int(tabs.size()) - 1);
     const ActiveTab& cur = tabs[std::size_t(st.tab)];
     const int row_count = int(cur.rows.size());
 
     if (st.binding >= 0) {
         if (has_mouse && (m_pressed & 4u)) {
-            AwaitSettingsKeyBinding(st, cur, true);
+            AwaitSettingsKeyBinding(st, cur, true, launcher_mode);
             return false;
         }
-        AwaitSettingsKeyBinding(st, cur, false);
+        AwaitSettingsKeyBinding(st, cur, false, launcher_mode);
         return false;
     }
 
-    if (edge[kBack]) return true;
+    if (edge[kBack]) {
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
+        return true;
+    }
 
     const int nav_count = row_count + 1;
-    if (nav_count > 0 && repeated[kUp]) st.sel = (st.sel + nav_count - 1) % nav_count;
-    if (nav_count > 0 && repeated[kDown]) st.sel = (st.sel + 1) % nav_count;
+    if (nav_count > 1 && repeated[kUp]) {
+        st.sel = (st.sel + nav_count - 1) % nav_count;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kMove);
+    }
+    if (nav_count > 1 && repeated[kDown]) {
+        st.sel = (st.sel + 1) % nav_count;
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kMove);
+    }
     if (repeated[kLeft]) StepSettingsRow(st, cur, -1, launcher_mode);
     if (repeated[kRight]) StepSettingsRow(st, cur, +1, launcher_mode);
     if (edge[kAccept]) {
@@ -1453,12 +1482,15 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
         else StepSettingsRow(st, cur, +1, launcher_mode);
     }
     if (edge[kDefault]) ResetSettingsRow(st, cur, launcher_mode);
-    if (edge[kTabBefore]) SwitchSettingsTab(st, tabs, -1);
-    if (edge[kTabAfter]) SwitchSettingsTab(st, tabs, +1);
+    if (edge[kTabBefore]) SwitchSettingsTab(st, tabs, -1, launcher_mode);
+    if (edge[kTabAfter]) SwitchSettingsTab(st, tabs, +1, launcher_mode);
 
     if (!has_mouse) return false;
     if (m_pressed != 0 || m_wheel != 0.0f) NotifyKeyboardMouseActivity();
-    if (m_pressed & 4u) return true;
+    if (m_pressed & 4u) {
+        if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
+        return true;
+    }
 
     const SettingsLayout l = ComputeSettingsLayout(stage_w, stage_h, tabs, CurrentPromptStyle());
 
@@ -1471,8 +1503,10 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
         const int snapped =
             r.min_val + int(std::lround((raw - float(r.min_val)) / float(r.step_val))) * r.step_val;
         const int next = std::clamp(snapped, r.min_val, r.max_val);
-        if (std::to_string(next) != CurrentSettingValue(r, launcher_mode))
+        if (std::to_string(next) != CurrentSettingValue(r, launcher_mode)) {
             ApplySetting(r, std::to_string(next), launcher_mode);
+            if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kStep);
+        }
     };
 
     if (st.sliding) {
@@ -1485,21 +1519,24 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
     }
 
     if (m_wheel != 0.0f && row_count > l.visible) {
+        const int prev_sel = st.sel;
         st.scroll = std::clamp(st.scroll - int(std::lround(m_wheel)), 0, std::max(0, row_count - l.visible));
         if (st.sel < row_count) {
             st.sel = std::clamp(st.sel, st.scroll, std::min(row_count - 1, st.scroll + l.visible - 1));
         }
+        if (launcher_mode && st.sel != prev_sel) PlayLauncherSfx(LauncherSfxCue::kMove);
     }
 
     if (mx < 0 || my < 0 || mx >= float(l.w) || my >= float(l.h)) return false;
 
-    if (m_pressed & 1u) {
+    const bool clicked = (m_pressed & 1u) != 0;
+    if (clicked) {
         if (l.l1_btn.Contains(mx, my)) {
-            SwitchSettingsTab(st, tabs, -1);
+            SwitchSettingsTab(st, tabs, -1, launcher_mode);
             return false;
         }
         if (l.r1_btn.Contains(mx, my)) {
-            SwitchSettingsTab(st, tabs, +1);
+            SwitchSettingsTab(st, tabs, +1, launcher_mode);
             return false;
         }
         for (int i = 0; i < int(l.tab_rects.size()); ++i) {
@@ -1508,11 +1545,15 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
                     st.tab = i;
                     st.sel = 0;
                     st.scroll = 0;
+                    if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kTab);
                 }
                 return false;
             }
         }
-        if (l.hint_back.Contains(mx, my)) return true;
+        if (l.hint_back.Contains(mx, my)) {
+            if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kBack);
+            return true;
+        }
         if (l.hint_default.Contains(mx, my)) {
             ResetSettingsRow(st, cur, launcher_mode);
             return false;
@@ -1520,8 +1561,11 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
     }
 
     if (l.reset_btn.Contains(mx, my)) {
-        if (m_moved) st.sel = row_count;
-        if (m_pressed & 1u) {
+        if (m_moved && !clicked && st.sel != row_count) {
+            st.sel = row_count;
+            if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kMove);
+        }
+        if (clicked) {
             st.sel = row_count;
             ResetSettingsTab(st, cur, launcher_mode);
         }
@@ -1531,8 +1575,11 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
     if (l.rows_area.Contains(mx, my)) {
         const int r = st.scroll + int((my - l.rows_area.y) / l.row_h);
         if (r >= 0 && r < row_count && r < st.scroll + l.visible) {
-            if (m_moved) st.sel = r;
-            if (m_pressed & 1u) {
+            if (m_moved && !clicked && st.sel != r) {
+                st.sel = r;
+                if (launcher_mode) PlayLauncherSfx(LauncherSfxCue::kMove);
+            }
+            if (clicked) {
                 st.sel = r;
                 const CatalogRow& row = *cur.rows[std::size_t(r)];
                 if (row.kind == SettingKind::kKey) {
