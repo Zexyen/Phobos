@@ -24,6 +24,7 @@
 
 #include "affogato_ui.h"
 #include "controls.h"
+#include "prompts.h"
 #include "widescreen.h"
 
 #include "ps2host/bindings.h"
@@ -631,7 +632,77 @@ void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& cr
                          std::max(1.0f, 1.1f * s));
 }
 
-void DrawShoulderGlyph(Canvas& cv, const RectF& r, const char* label, float s) {
+const char* ShoulderHintLabel(PromptStyle style, bool right) {
+    switch (style) {
+        case PromptStyle::kPlayStation: return right ? "R1" : "L1";
+        case PromptStyle::kXbox:        return right ? "RB" : "LB";
+        case PromptStyle::kSwitch:      return right ? "R" : "L";
+        case PromptStyle::kKeyboard:    return right ? "E" : "Q";
+    }
+    return right ? "R1" : "L1";
+}
+
+const char* FooterHintGlyphLabel(PromptStyle style, HintAction action) {
+    switch (style) {
+        case PromptStyle::kPlayStation:
+            switch (action) {
+                case HintAction::kSelect:  return "CROSS";
+                case HintAction::kBack:    return "CIRCLE";
+                case HintAction::kDefault: return "TRIANGLE";
+            }
+            break;
+        case PromptStyle::kXbox:
+            switch (action) {
+                case HintAction::kSelect:  return "A";
+                case HintAction::kBack:    return "B";
+                case HintAction::kDefault: return "Y";
+            }
+            break;
+        case PromptStyle::kSwitch:
+            switch (action) {
+                case HintAction::kSelect:  return "B";
+                case HintAction::kBack:    return "A";
+                case HintAction::kDefault: return "X";
+            }
+            break;
+        case PromptStyle::kKeyboard:
+            switch (action) {
+                case HintAction::kSelect:  return "ENTER";
+                case HintAction::kBack:    return "ESC";
+                case HintAction::kDefault: return "DEL";
+            }
+            break;
+    }
+    return "";
+}
+
+static void DrawKeycapPill(Canvas& cv, const RectF& r, const char* label, float s) {
+    const float rad = std::min(r.h * 0.28f, 4.0f * s);
+    const float lip = std::max(1.2f, 1.8f * s);
+    auto oct = [](float x, float y, float w, float h, float c) {
+        return std::array<Canvas::Pt, 8>{{
+            {x + c, y},         {x + w - c, y},
+            {x + w, y + c},     {x + w, y + h - c},
+            {x + w - c, y + h}, {x + c, y + h},
+            {x, y + h - c},     {x, y + c},
+        }};
+    };
+    const auto base = oct(r.x, r.y, r.w, r.h, rad);
+    cv.FillPolygon(base.data(), 8, kGlyphLip);
+    const float face_h = std::max(4.0f, r.h - lip);
+    const auto face = oct(r.x, r.y, r.w, face_h, rad);
+    cv.FillPolygon(face.data(), 8, kGlyphBg);
+    cv.StrokePolygon(face.data(), 8, kLine, std::max(1.0f, 1.1f * s));
+    DrawTextCentered(cv, kOrbitron700, std::max(8, int(std::round(10.0f * s))), 0.5f * s, label, r.x + 2.0f * s, r.y,
+                     r.w - 4.0f * s, face_h, kText);
+}
+
+void DrawShoulderGlyph(Canvas& cv, const RectF& r, PromptStyle style, bool right, float s) {
+    const char* label = ShoulderHintLabel(style, right);
+    if (style == PromptStyle::kKeyboard) {
+        DrawKeycapPill(cv, r, label, s);
+        return;
+    }
     const float rad = std::min(r.h * 0.38f, 6.0f * s);
     Canvas::Pt poly[8] = {
         {r.x + rad, r.y},           {r.x + r.w - rad, r.y},
@@ -645,25 +716,90 @@ void DrawShoulderGlyph(Canvas& cv, const RectF& r, const char* label, float s) {
                      kText);
 }
 
-void DrawFooterGlyph(Canvas& cv, float cx, float cy, float radius, char kind, float s) {
+float MeasureFooterGlyphWidth(PromptStyle style, HintAction action, float s) {
+    if (style != PromptStyle::kKeyboard) return 22.0f * s;
+    const int cap_px = std::max(8, int(std::round(10.0f * s)));
+    const char* label = FooterHintGlyphLabel(style, action);
+    const float tw = MeasureText(kOrbitron700, cap_px, 0.5f * s, label);
+    return std::max(28.0f * s, tw + 14.0f * s);
+}
+
+void DrawFooterGlyph(Canvas& cv, float x, float cy, float glyph_w, float glyph_h, PromptStyle style, HintAction action,
+                     float s) {
+    if (style == PromptStyle::kKeyboard) {
+        DrawKeycapPill(cv, {x, cy - glyph_h * 0.5f, glyph_w, glyph_h}, FooterHintGlyphLabel(style, action), s);
+        return;
+    }
+
+    const float radius = glyph_h * 0.5f;
+    const float cx = x + glyph_w * 0.5f;
     cv.FillCircleAA(cx, cy, radius, kGlyphBg);
     cv.StrokeCircleAA(cx, cy, radius, kLine, std::max(1.0f, 1.1f * s));
-    const float thick = std::max(1.5f, 2.0f * s);
-    if (kind == 'x') {
-        const float d = radius * 0.42f;
-        cv.DrawLineAA(cx - d, cy - d, cx + d, cy + d, kGlyphX, thick);
-        cv.DrawLineAA(cx + d, cy - d, cx - d, cy + d, kGlyphX, thick);
-    } else if (kind == 'o') {
-        cv.StrokeCircleAA(cx, cy, radius * 0.47f, kGlyphO, thick);
-    } else if (kind == 't') {
-        const float r = radius * 0.52f;
-        const Canvas::Pt tri[3] = {
-            {cx, cy - r * 0.95f},
-            {cx + r * 0.92f, cy + r * 0.72f},
-            {cx - r * 0.92f, cy + r * 0.72f},
-        };
-        cv.StrokePolygon(tri, 3, kGlyphTri, thick);
+
+    if (style == PromptStyle::kPlayStation) {
+        const float thick = std::max(1.5f, 2.0f * s);
+        if (action == HintAction::kSelect) {
+            const float d = radius * 0.42f;
+            cv.DrawLineAA(cx - d, cy - d, cx + d, cy + d, kGlyphX, thick);
+            cv.DrawLineAA(cx + d, cy - d, cx - d, cy + d, kGlyphX, thick);
+        } else if (action == HintAction::kBack) {
+            cv.StrokeCircleAA(cx, cy, radius * 0.47f, kGlyphO, thick);
+        } else {
+            const float r = radius * 0.52f;
+            const Canvas::Pt tri[3] = {
+                {cx, cy - r * 0.95f},
+                {cx + r * 0.92f, cy + r * 0.72f},
+                {cx - r * 0.92f, cy + r * 0.72f},
+            };
+            cv.StrokePolygon(tri, 3, kGlyphTri, thick);
+        }
+        return;
     }
+
+    const char* letter = FooterHintGlyphLabel(style, action);
+    Rgba letter_col = kGlyphSwitch;
+    if (style == PromptStyle::kXbox) {
+        letter_col = action == HintAction::kSelect ? kGlyphXboxA
+                   : action == HintAction::kBack   ? kGlyphXboxB
+                                                   : kGlyphXboxY;
+    }
+    const int letter_px = std::max(8, int(std::round(12.5f * s)));
+    DrawTextCentered(cv, kOrbitron700, letter_px, 0.0f, letter, cx - radius, cy - radius, glyph_h, glyph_h, letter_col);
+}
+
+std::vector<RectF> LayoutFooterHints(const RectF& foot, PromptStyle style, const std::vector<FooterHintItem>& items,
+                                     float s) {
+    std::vector<RectF> rects(items.size());
+    if (items.empty()) return rects;
+    const int hint_px = std::max(9, int(std::round(13.0f * s)));
+    const float label_gap = 8.0f * s;
+    const float item_gap = 22.0f * s;
+    float right = foot.x + foot.w;
+    for (int i = int(items.size()) - 1; i >= 0; --i) {
+        const float gw = MeasureFooterGlyphWidth(style, items[std::size_t(i)].action, s);
+        const float lw = MeasureText(kOrbitron700, hint_px, 1.4f * s, items[std::size_t(i)].label);
+        const float total_w = gw + label_gap + lw;
+        const float x = right - total_w;
+        rects[std::size_t(i)] = {x, foot.y, total_w, foot.h};
+        right = x - item_gap;
+    }
+    return rects;
+}
+
+std::vector<RectF> DrawFooterHints(Canvas& cv, const RectF& foot, PromptStyle style,
+                                   const std::vector<FooterHintItem>& items, float s) {
+    const std::vector<RectF> rects = LayoutFooterHints(foot, style, items, s);
+    const int hint_px = std::max(9, int(std::round(13.0f * s)));
+    const float glyph_h = 22.0f * s;
+    const float gcy = foot.y + foot.h * 0.5f;
+    const float label_gap = 8.0f * s;
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const float gw = MeasureFooterGlyphWidth(style, items[i].action, s);
+        DrawFooterGlyph(cv, rects[i].x, gcy, gw, glyph_h, style, items[i].action, s);
+        DrawTextCenteredV(cv, kOrbitron700, hint_px, 1.4f * s, items[i].label, rects[i].x + gw + label_gap, foot.y,
+                          foot.h, kIce);
+    }
+    return rects;
 }
 
 void DrawAmberArrow(Canvas& cv, float cx, float cy, float s, bool right, bool bright) {
@@ -916,22 +1052,34 @@ void ResetSetting(const CatalogRow& r, bool launcher_mode) {
 // ------------------------------------------------------------------ Shared Navigation Inputs
 
 std::array<bool, kNavInputs> ReadNavInputs() {
-    std::array<bool, kNavInputs> held{};
+    std::array<bool, kNavInputs> kb{};
     const bool focused = ps2host::WindowFocused() || ps2host::KeysScripted();
     auto key = [&](int vk) { return focused && ps2host::HostKeyDown(vk); };
-    held[kToggle]    = key(VK_F9);
-    held[kUp]        = key(VK_UP);
-    held[kDown]      = key(VK_DOWN);
-    held[kLeft]      = key(VK_LEFT);
-    held[kRight]     = key(VK_RIGHT);
-    held[kAccept]    = key(VK_RETURN);
-    held[kBack]      = key(VK_ESCAPE);
-    held[kDefault]   = key(VK_DELETE) || key(VK_BACK);
-    held[kTabBefore] = key(VK_PRIOR) || key('Q');
-    held[kTabAfter]  = key(VK_NEXT) || key('E');
+    kb[kToggle]    = key(VK_F9);
+    kb[kUp]        = key(VK_UP);
+    kb[kDown]      = key(VK_DOWN);
+    kb[kLeft]      = key(VK_LEFT);
+    kb[kRight]     = key(VK_RIGHT);
+    kb[kAccept]    = key(VK_RETURN);
+    kb[kBack]      = key(VK_ESCAPE);
+    kb[kDefault]   = key(VK_DELETE) || key(VK_BACK);
+    kb[kTabBefore] = key(VK_PRIOR) || key('Q');
+    kb[kTabAfter]  = key(VK_NEXT) || key('E');
 
+    static std::array<bool, kNavInputs> prev_kb{};
+    bool kb_edge = false;
+    for (int i = 0; i < kNavInputs; ++i) {
+        if (kb[i] && !prev_kb[i]) kb_edge = true;
+    }
+    prev_kb = kb;
+    if (kb_edge && !ps2host::KeysScripted()) {
+        NotifyKeyboardMouseActivity();
+    }
+
+    std::array<bool, kNavInputs> held = kb;
     ps2host::HostPadState pad;
     if (focused && ps2host::HostPad(&pad)) {
+        NotifyControllerActivity(pad);
         auto btn = [&](int bit) { return ((pad.buttons >> bit) & 1u) != 0; };
         held[kToggle]    = held[kToggle] || (btn(1) && btn(2));
         held[kUp]        = held[kUp] || btn(4) || pad.sticks[3] < 0x40;
@@ -949,7 +1097,7 @@ std::array<bool, kNavInputs> ReadNavInputs() {
 
 // ------------------------------------------------------------------ Shared Settings Screen
 
-SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs) {
+SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs, PromptStyle style) {
     SettingsLayout l;
     l.s = std::min(float(stage_w) / 1280.0f, float(stage_h) / 720.0f);
     l.w = stage_w;
@@ -987,8 +1135,11 @@ SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector
 
     l.reset_btn = {l.rows_area.x + l.rows_area.w - S(162), S(556), S(162), S(38)};
 
-    l.hint_back    = {S(1148), l.foot.y, S(96), l.foot.h};
-    l.hint_default = {S(912), l.foot.y, S(118), l.foot.h};
+    const std::vector<RectF> hint_rects = LayoutFooterHints(
+        l.foot, style,
+        {{HintAction::kDefault, "DEFAULT"}, {HintAction::kSelect, "SELECT"}, {HintAction::kBack, "BACK"}}, s);
+    l.hint_default = hint_rects[0];
+    l.hint_back = hint_rects[2];
     return l;
 }
 
@@ -1000,7 +1151,8 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     const int row_count = int(cur_tab.rows.size());
     st.sel = std::clamp(st.sel, 0, row_count);
 
-    const SettingsLayout l = ComputeSettingsLayout(cv.w, cv.h, tabs);
+    const PromptStyle prompt_style = CurrentPromptStyle();
+    const SettingsLayout l = ComputeSettingsLayout(cv.w, cv.h, tabs, prompt_style);
     KeepSelectionVisible(st, l, row_count);
     if (out_layout) *out_layout = l;
 
@@ -1013,7 +1165,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     // Main settings chamfered panel (left).
     cv.DrawChamferPanel(l.main_panel.x, l.main_panel.y, l.main_panel.w, l.main_panel.h, S(16), kPanelBg, kLine, true, s);
 
-    DrawShoulderGlyph(cv, l.l1_btn, "L1", s);
+    DrawShoulderGlyph(cv, l.l1_btn, prompt_style, false, s);
     const int tab_px = std::max(9, int(std::round(S(13.5f))));
     for (int i = 0; i < int(tabs.size()); ++i) {
         const RectF& tr = l.tab_rects[std::size_t(i)];
@@ -1023,7 +1175,7 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         DrawTextCentered(cv, kOrbitron700, tab_px, S(1.2f), tabs[std::size_t(i)].tab->title, tr.x + S(4), tr.y,
                          tr.w - S(8), tr.h, active ? kDarkText : kMute);
     }
-    DrawShoulderGlyph(cv, l.r1_btn, "R1", s);
+    DrawShoulderGlyph(cv, l.r1_btn, prompt_style, true, s);
 
     const int row_px = std::max(11, int(std::round(S(18.5f))));
     const int val_px = std::max(9, int(std::round(S(13.5f))));
@@ -1187,18 +1339,12 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     if (sp.size() > 58) sp = "..." + sp.substr(sp.size() - 55);
     const std::string foot_left = "Saved to " + sp;
     const int foot_px = std::max(10, int(std::round(S(15))));
-    DrawTextCenteredV(cv, kRajdhani600, foot_px, S(0.6f), foot_left, l.foot.x, l.foot.y, l.foot.h, kMute, S(660));
-
-    const int hint_px = std::max(9, int(std::round(S(13))));
-    const float gr = S(11);
-    const float gcy = l.foot.y + l.foot.h * 0.5f;
-    auto draw_hint = [&](float rx, char glyph, const char* label) {
-        DrawFooterGlyph(cv, rx + gr, gcy, gr, glyph, s);
-        DrawTextCenteredV(cv, kOrbitron700, hint_px, S(1.4f), label, rx + gr * 2.0f + S(8), l.foot.y, l.foot.h, kIce);
-    };
-    draw_hint(S(912), 't', "DEFAULT");
-    draw_hint(S(1038), 'x', "SELECT");
-    draw_hint(S(1152), 'o', "BACK");
+    const std::vector<RectF> hint_rects = DrawFooterHints(
+        cv, l.foot, prompt_style,
+        {{HintAction::kDefault, "DEFAULT"}, {HintAction::kSelect, "SELECT"}, {HintAction::kBack, "BACK"}}, s);
+    const float left_max_w =
+        hint_rects.empty() ? S(660) : std::max(S(120), hint_rects.front().x - l.foot.x - S(20));
+    DrawTextCenteredV(cv, kRajdhani600, foot_px, S(0.6f), foot_left, l.foot.x, l.foot.y, l.foot.h, kMute, left_max_w);
 }
 
 static void SwitchSettingsTab(SettingsScreenState& st, const std::vector<ActiveTab>& tabs, int step) {
@@ -1332,9 +1478,10 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
     if (edge[kTabAfter]) SwitchSettingsTab(st, tabs, +1);
 
     if (!has_mouse) return false;
+    if (m_pressed != 0 || m_wheel != 0.0f) NotifyKeyboardMouseActivity();
     if (m_pressed & 4u) return true;
 
-    const SettingsLayout l = ComputeSettingsLayout(stage_w, stage_h, tabs);
+    const SettingsLayout l = ComputeSettingsLayout(stage_w, stage_h, tabs, CurrentPromptStyle());
 
     auto apply_slider_at_x = [&](int row_idx) {
         if (row_idx < 0 || row_idx >= row_count) return;
@@ -1473,6 +1620,7 @@ void DrawIfNeeded(bool force = false) {
     const bool flash_active = !g_st.ui.flash.empty() && g_st.ui.tick <= g_st.ui.flash_until;
     std::string key = std::to_string(g_st.ui.tab) + "/" + std::to_string(g_st.ui.sel) + "/" +
                       std::to_string(g_st.ui.scroll) + "/" + std::to_string(g_st.ui.binding) + "/" +
+                      std::to_string(int(CurrentPromptStyle())) + "/" +
                       std::to_string(ww) + "x" + std::to_string(wh) + "/" + (flash_active ? g_st.ui.flash : "");
     for (const ui::CatalogRow* r : cur.rows) key += "|" + ui::CurrentSettingValue(*r, false);
     if (!force && key == g_st.last_draw_key) return;

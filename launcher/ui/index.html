@@ -58,6 +58,7 @@ button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;te
 .hint{display:flex;align-items:center;gap:7px;flex:none}
 button.hint{font:700 14px var(--hud);letter-spacing:.12em;color:var(--ice)}
 button.hint:hover span{color:#fff}
+[data-hints]{display:contents}
 .gl{width:22px;height:22px;flex:none}
 
 /* ---------- title screen */
@@ -363,16 +364,56 @@ const TOKEN = $('meta[name="affogato-token"]').content;
 const SCREENS = ["title", "setup", "build", "mods", "settings", "updates"];
 const LOCKED = "The game is running: settings are locked until it closes.";
 const GLYPH = {
-  x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#5ab0ff" stroke-width="2.2"/></svg>',
-  o: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="#ff4b5c" stroke-width="2"/></svg>',
-  t: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M12 6.5l6 10H6z" fill="none" stroke="#3fe09a" stroke-width="2" stroke-linejoin="round"/></svg>',
-  shoulder: n => `<svg class="gl" style="width:34px" viewBox="0 0 34 22" aria-hidden="true"><rect x="1" y="3" width="32" height="16" rx="6" fill="#0b1a28" stroke="#2c9fc4"/><text x="17" y="15.5" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9" fill="#d6ecf5">${n}</text></svg>`,
+  ps: {
+    x: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M7.5 7.5l9 9M16.5 7.5l-9 9" stroke="#5ab0ff" stroke-width="2.2"/></svg>',
+    o: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><circle cx="12" cy="12" r="5.2" fill="none" stroke="#ff4b5c" stroke-width="2"/></svg>',
+    t: '<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><path d="M12 6.5l6 10H6z" fill="none" stroke="#3fe09a" stroke-width="2" stroke-linejoin="round"/></svg>',
+  },
+  circle: (lbl, col) => `<svg class="gl" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11" fill="#0b1a28" stroke="#2c9fc4"/><text x="12" y="16" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="11.5" fill="${col}">${lbl}</text></svg>`,
+  keycap: (lbl, w) => `<svg class="gl" style="width:${w}px" viewBox="0 0 ${w} 22" aria-hidden="true"><rect x="1" y="2" width="${w - 2}" height="19" rx="4" fill="#185c7a"/><rect x="1" y="1" width="${w - 2}" height="17" rx="4" fill="#0b1a28" stroke="#2c9fc4"/><text x="${w / 2}" y="13.2" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9.5" fill="#d6ecf5">${lbl}</text></svg>`,
+  shoulder: (n, isKey) => isKey
+    ? GLYPH.keycap(n, 34)
+    : `<svg class="gl" style="width:34px" viewBox="0 0 34 22" aria-hidden="true"><rect x="1" y="3" width="32" height="16" rx="6" fill="#0b1a28" stroke="#2c9fc4"/><text x="17" y="15.5" text-anchor="middle" font-family="Orbitron" font-weight="700" font-size="9" fill="#d6ecf5">${n}</text></svg>`,
 };
+const HINT_STYLES = {
+  playstation: {x: GLYPH.ps.x, o: GLYPH.ps.o, t: GLYPH.ps.t, l: "L1", r: "R1"},
+  xbox: {x: GLYPH.circle("A", "#5ce060"), o: GLYPH.circle("B", "#f85c5c"), t: GLYPH.circle("Y", "#f8d648"), l: "LB", r: "RB"},
+  switch: {x: GLYPH.circle("B", "#f6faff"), o: GLYPH.circle("A", "#f6faff"), t: GLYPH.circle("X", "#f6faff"), l: "L", r: "R"},
+  keyboard: {x: GLYPH.keycap("ENTER", 52), o: GLYPH.keycap("ESC", 38), t: GLYPH.keycap("DEL", 38), l: "Q", r: "E"},
+};
+let lastInputKind = null, lastPadStyle = null;
+function detectGamepadStyle(id) {
+  const s = String(id || "").toLowerCase();
+  if (/nintendo|switch|joy-?con|pro controller|ns pro|pokken|gamecube|wii/.test(s)) return "switch";
+  if (/playstation|dualshock|dualsense|sony|ps[1-5]|054c/.test(s)) return "playstation";
+  if (/xbox|x-box|xinput|microsoft|045e/.test(s)) return "xbox";
+  return "xbox";
+}
+function connectedPadStyle() {
+  const gps = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const gp of gps) if (gp) return detectGamepadStyle(gp.id);
+  return null;
+}
+function promptStyle() {
+  const r = S ? findRow("button_prompts") : null;
+  const mode = String((r ? val(r) : S?.settings?.values?.button_prompts) || "auto").toLowerCase();
+  if (mode === "playstation" || mode === "ps" || mode === "ps2" || mode === "dualshock") return "playstation";
+  if (mode === "xbox") return "xbox";
+  if (mode === "switch" || mode === "nintendo") return "switch";
+  if (mode === "keyboard" || mode === "kb" || mode === "kbm") return "keyboard";
+  if (lastInputKind === "keyboard") return "keyboard";
+  const pad = connectedPadStyle();
+  if (lastInputKind === "gamepad") return lastPadStyle || pad || "xbox";
+  return pad || "keyboard";
+}
 // The foot hints: SELECT is a pad/keyboard hint; BACK and DEFAULT are also buttons for the mouse.
-$$("[data-hints]").forEach(el => el.outerHTML = [...el.dataset.hints].map(h =>
-  h === "x" ? `<div class="hint">${GLYPH.x}<span>SELECT</span></div>`
-  : h === "o" ? `<button class="hint" tabindex="-1" data-act="back">${GLYPH.o}<span>BACK</span></button>`
-  : `<button class="hint" tabindex="-1" data-act="default">${GLYPH.t}<span>DEFAULT</span></button>`).join(""));
+function renderHints() {
+  const st = HINT_STYLES[promptStyle()] || HINT_STYLES.playstation;
+  $$("[data-hints]").forEach(el => setHTML(el, [...el.dataset.hints].map(h =>
+    h === "x" ? `<div class="hint">${st.x}<span>SELECT</span></div>`
+    : h === "o" ? `<button class="hint" tabindex="-1" data-act="back">${st.o}<span>BACK</span></button>`
+    : `<button class="hint" tabindex="-1" data-act="default">${st.t}<span>DEFAULT</span></button>`).join("")));
+}
 
 let S = null;                  // the last GET /api/state
 let screen = "title", tab = 0, binding = null, flashMsg = null, flashTimer = 0, lost = null, exited = false;
@@ -494,6 +535,7 @@ function bandFor() {
 
 // ---------------------------------------------------------------- rendering
 function render() {
+  renderHints();
   if (S) ({title: renderTitle, setup: renderSetup, build: renderBuild, mods: renderMods, settings: renderSettings, updates: renderUpdates})[screen]();
   const band = bandFor(), el = $("#band");
   el.classList.toggle("bad", !!band.bad);
@@ -768,11 +810,11 @@ function rowHTML(r, locked) {
     `<span class="v">${arr(-1, isKey)}${mid}${arr(1, isKey)}</span></button>`;
 }
 function renderSettings() {
-  const ts = tabs(), t = curTab(), locked = S.settings.locked;
+  const ts = tabs(), t = curTab(), locked = S.settings.locked, ps = promptStyle(), st = HINT_STYLES[ps] || HINT_STYLES.playstation;
   setHTML($("#g-tabs"),
-    `<button class="gl" tabindex="-1" data-act="tab" data-d="-1" aria-label="Previous tab">${GLYPH.shoulder("L1")}</button>` +
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="-1" aria-label="Previous tab">${GLYPH.shoulder(st.l, ps === "keyboard")}</button>` +
     ts.map((x, i) => `<button class="tab${i === tab ? " on" : ""}" role="tab" tabindex="-1" aria-selected="${i === tab}" data-act="tabto" data-i="${i}">${esc(x.title)}</button>`).join("") +
-    `<button class="gl" tabindex="-1" data-act="tab" data-d="1" aria-label="Next tab">${GLYPH.shoulder("R1")}</button>`);
+    `<button class="gl" tabindex="-1" data-act="tab" data-d="1" aria-label="Next tab">${GLYPH.shoulder(st.r, ps === "keyboard")}</button>`);
   setHTML($("#g-rows"), t ? t.rows.map(r => rowHTML(r, locked)).join("") : "");
   $("#g-reset").setAttribute("aria-disabled", String(locked));
   const sp = S.settings.path;       // (the end of the path is the useful part: pc_settings.ini)
@@ -1020,12 +1062,14 @@ addEventListener("keydown", e => {
   }
   const a = e.key === "Backspace" ? (screen === "settings" ? "default" : "back") : KEYS[e.key];
   if (!a) return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
   e.preventDefault();
   act(a);
 });
 document.addEventListener("click", e => {
   const el = e.target.closest("[data-act]");
   if (!el || el.tagName === "INPUT") return;
+  if (lastInputKind !== "keyboard") { lastInputKind = "keyboard"; render(); }
   e.preventDefault();
   if (el.matches("[data-nav]")) select(el);
   activate(el);
@@ -1052,13 +1096,19 @@ function padLoop(now) {
     const stick = {up: ax[1] < -0.5, down: ax[1] > 0.5, left: ax[0] < -0.5, right: ax[0] > 0.5};
     for (const [a, buttons] of Object.entries(PAD)) {
       const on = buttons.some(b => gp.buttons[b]?.pressed) || !!stick[a], k = gp.index + a, h = held[k];
-      if (on && !h) { held[k] = now + 400; act(a); }
+      if (on && !h) {
+        const ps = detectGamepadStyle(gp.id);
+        if (lastInputKind !== "gamepad" || lastPadStyle !== ps) { lastInputKind = "gamepad"; lastPadStyle = ps; render(); }
+        held[k] = now + 400; act(a);
+      }
       else if (on && REPEATS.has(a) && now >= h) { held[k] = now + 110; act(a); }
       else if (!on) delete held[k];
     }
   }
   requestAnimationFrame(padLoop);
 }
+addEventListener("gamepadconnected", () => render());
+addEventListener("gamepaddisconnected", () => render());
 requestAnimationFrame(padLoop);
 
 // ---------------------------------------------------------------- tunnel: the rings fly outward from the vanishing point
