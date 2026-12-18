@@ -39,6 +39,8 @@ bool g_focused = true;
 bool g_mouse_captured = false;
 int g_f0013e9d0_calls = 0;
 u16 (*g_keyboard_mapper)() = nullptr;
+void (*g_controller_filter)(ps2host::HostPadState*) = nullptr;
+std::vector<ps2host::PortOption> g_port_options;
 std::set<int> g_keys_down;
 void (*g_on_f001030a0)() = nullptr;
 u16 g_last_f00138ab8_buttons = 0;
@@ -121,9 +123,11 @@ const char* FunctionName(u32) { return nullptr; }
 
 void Override(u32 address, GuestFunction function, const char*) { g_overrides[address] = function; }
 
-void SetControllerFilter(void (*)(HostPadState*)) {}
+void SetControllerFilter(void (*filter)(HostPadState*)) { g_controller_filter = filter; }
 void SetKeyboardMapper(u16 (*mapper)()) { g_keyboard_mapper = mapper; }
-void AddPortOptions(const std::vector<PortOption>&) {}
+void AddPortOptions(const std::vector<PortOption>& opts) {
+    g_port_options.insert(g_port_options.end(), opts.begin(), opts.end());
+}
 
 u64 FrameNumber() { return g_frame; }
 bool WindowFocused() { return g_focused; }
@@ -507,6 +511,194 @@ void TestLimiterReleaseKeyboardBinding() {
     g_keys_down.clear();
 }
 
+void TestControllerLayoutsAndClassicAnalog() {
+    using namespace ps2host::bindings;
+
+    // Custom in-game AC2 Key Config matching issue #77: Boost moved to L2
+    // (swapped with Look Down on Cross), with all other actions distinct.
+    ac2::ActionMasks custom{};
+    custom.forward = Bit(kUp);
+    custom.back = Bit(kDown);
+    custom.turn_left = Bit(kLeft);
+    custom.turn_right = Bit(kRight);
+    custom.change_weapon = Bit(kTriangle);
+    custom.boost = Bit(kL2);
+    custom.fire_weapon = Bit(kSquare);
+    custom.event_blade = Bit(kCircle);
+    custom.strafe_left = Bit(kL1);
+    custom.strafe_right = Bit(kR1);
+    custom.look_up = Bit(kR2);
+    custom.look_down = Bit(kCross);
+    custom.extension = Bit(kL3);
+    custom.over_boost = Bit(kR3);
+
+    // MapControllerSticks: centered and within deadzone emit nothing.
+    ps2host::HostPadState pad{};
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == 0u);
+    pad.sticks[0] = 0x80 + 0x1C;
+    pad.sticks[1] = 0x80 - 0x1C;
+    pad.sticks[2] = 0x80 - 0x1C;
+    pad.sticks[3] = 0x80 + 0x1C;
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == 0u);
+
+    // Left stick drives forward/back/strafe using live ActionMasks.
+    pad = ps2host::HostPadState{};
+    pad.sticks[3] = 0x00;  // left stick up
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.forward);
+    pad.sticks[3] = 0xFF;  // left stick down
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.back);
+    pad.sticks[3] = 0x80;
+    pad.sticks[2] = 0x00;  // left stick left
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.strafe_left);
+    pad.sticks[2] = 0xFF;  // left stick right
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.strafe_right);
+
+    // Right stick drives turn/look and honors invert_look_y.
+    pad = ps2host::HostPadState{};
+    pad.sticks[0] = 0x00;  // right stick left
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.turn_left);
+    pad.sticks[0] = 0xFF;  // right stick right
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.turn_right);
+    pad.sticks[0] = 0x80;
+    pad.sticks[1] = 0x00;  // right stick up
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.look_up);
+    EXPECT(ac2::MapControllerSticks(pad, custom, true) == custom.look_down);
+    pad.sticks[1] = 0xFF;  // right stick down
+    EXPECT(ac2::MapControllerSticks(pad, custom, false) == custom.look_down);
+    EXPECT(ac2::MapControllerSticks(pad, custom, true) == custom.look_up);
+
+    // MapModernController combines stick mapping with AC6 button defaults.
+    pad = ps2host::HostPadState{};
+    pad.sticks[3] = 0x00;       // forward
+    pad.buttons = Bit(kL2);     // in Modern, L2 is blade/event
+    pad.l2 = 255;
+    EXPECT(ac2::MapModernController(pad, custom, false) == u16(custom.forward | custom.event_blade));
+
+    // End-to-end through CaptureController + AcInputUpdateOverride (F_00138AB8).
+    g_port_options.clear();
+    ac2::RegisterControlOverrides();
+    auto it_input = g_overrides.find(0x00138AB8u);
+    EXPECT(it_input != g_overrides.end());
+    EXPECT(g_controller_filter != nullptr);
+    if (it_input == g_overrides.end() || !g_controller_filter) return;
+
+    // Verify PortOption exposes CLASSIC / CLASSIC + ANALOG / MODERN cleanly.
+    const ps2host::PortOption* layout_opt = nullptr;
+    for (const auto& opt : g_port_options) {
+        if (opt.name == "CONTROLLER LAYOUT") {
+            layout_opt = &opt;
+            break;
+        }
+    }
+    EXPECT(layout_opt != nullptr);
+    if (layout_opt) {
+        EXPECT(layout_opt->values.size() == 3u);
+        layout_opt->set(0);
+        EXPECT(g_settings["controller_layout"] == "classic");
+        EXPECT(layout_opt->now() == 0);
+        layout_opt->set(1);
+        EXPECT(g_settings["controller_layout"] == "classic_analog");
+        EXPECT(layout_opt->now() == 1);
+        layout_opt->set(2);
+        EXPECT(g_settings["controller_layout"] == "modern");
+        EXPECT(layout_opt->now() == 2);
+    }
+
+    constexpr u32 kAc0 = 0x002BB8F0u;
+    constexpr u32 kAcStride = 0x38E0u;
+    constexpr u32 kCam0 = 0x002B6080u;
+    constexpr u32 kCamStride = 0x100u;
+    constexpr u32 kGameState = 0x002B67D0u;
+
+    auto write_actions = [&](u32 player, const ac2::ActionMasks& a) {
+        const u32 base = kAc0 + player * kAcStride + 0x730u;
+        g_mem.Write(base + 0x00u, a.forward, 2);
+        g_mem.Write(base + 0x02u, a.back, 2);
+        g_mem.Write(base + 0x04u, a.turn_left, 2);
+        g_mem.Write(base + 0x06u, a.turn_right, 2);
+        g_mem.Write(base + 0x08u, a.change_weapon, 2);
+        g_mem.Write(base + 0x0Au, a.boost, 2);
+        g_mem.Write(base + 0x0Cu, a.fire_weapon, 2);
+        g_mem.Write(base + 0x0Eu, a.event_blade, 2);
+        g_mem.Write(base + 0x10u, a.strafe_left, 2);
+        g_mem.Write(base + 0x12u, a.strafe_right, 2);
+        g_mem.Write(base + 0x14u, a.look_up, 2);
+        g_mem.Write(base + 0x16u, a.look_down, 2);
+        g_mem.Write(base + 0x18u, a.extension, 2);
+        g_mem.Write(base + 0x1Au, a.over_boost, 2);
+    };
+
+    g_mem.Write(kGameState + 0x132u, 0u, 1);  // Mission
+    g_mem.Write(kGameState + 0x11Cu, 0u, 1);  // input_locked = 0
+    g_mem.Write(kGameState + 0x11Du, 0u, 1);  // mission_state = live
+    g_mem.Write(kAc0 + 0x04u, 5000u, 4);      // P0 AP > 0
+    g_mem.Write(kCam0 + 0x00u, 0u, 1);        // P0 3rd-person camera
+    write_actions(0u, custom);
+
+    auto run_pad_frame = [&](u32 player, u32 ra, ps2host::HostPadState p) -> u16 {
+        ++g_frame;
+        p.port = u8(player);
+        g_controller_filter(&p);
+        g_keys_down.clear();
+        g_last_f00138ab8_buttons = 0;
+        lifted::Context c{};
+        c.r[4] = player;
+        c.r[5] = p.buttons;
+        c.r[31] = ra;
+        it_input->second(c);
+        return g_last_f00138ab8_buttons;
+    };
+
+    // Hold L2 (rebound to Boost in Key Config) while pushing Left Stick Up and
+    // Right Stick Right + Up.
+    ps2host::HostPadState combo{};
+    combo.buttons = Bit(kL2);
+    combo.l2 = 255;
+    combo.sticks[2] = 0x80;
+    combo.sticks[3] = 0x00;  // left stick up -> forward
+    combo.sticks[0] = 0xFF;  // right stick right -> turn_right
+    combo.sticks[1] = 0x00;  // right stick up -> look_up (or look_down if inverted)
+
+    // Classic: raw L2 passes through; sticks are ignored.
+    g_settings["controller_layout"] = "classic";
+    g_settings["invert_look_y"] = "off";
+    EXPECT(run_pad_frame(0u, 0x001089DCu, combo) == Bit(kL2));
+
+    // Classic + Analog: raw L2 (Boost) passes through intact AND sticks drive
+    // forward + turn_right + look_up using custom ActionMasks.
+    g_settings["controller_layout"] = "classic_analog";
+    g_settings["invert_look_y"] = "off";
+    EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
+           u16(Bit(kL2) | custom.forward | custom.turn_right | custom.look_up));
+
+    // Classic + Analog honors invert_look_y.
+    g_settings["invert_look_y"] = "on";
+    EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
+           u16(Bit(kL2) | custom.forward | custom.turn_right | custom.look_down));
+
+    // Modern: replaces L2 with AC6 blade/event (ignoring Key Config on L2) and
+    // maps sticks.
+    g_settings["controller_layout"] = "modern";
+    g_settings["invert_look_y"] = "off";
+    EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
+           u16(custom.event_blade | custom.forward | custom.turn_right | custom.look_up));
+
+    // 2P splitscreen VS: Player 1 also gets Classic + Analog with P1's own
+    // ActionMasks.
+    g_settings["controller_layout"] = "classic_analog";
+    g_settings["invert_look_y"] = "off";
+    g_mem.Write(kGameState + 0x132u, 3u, 1);  // 2P VS
+    g_mem.Write(kAc0 + kAcStride + 0x04u, 5000u, 4);
+    g_mem.Write(kCam0 + kCamStride + 0x00u, 0u, 1);
+    write_actions(1u, custom);
+    EXPECT(run_pad_frame(1u, 0x00109B78u, combo) ==
+           u16(Bit(kL2) | custom.forward | custom.turn_right | custom.look_up));
+
+    // Reset settings so later tests see defaults.
+    g_settings.erase("controller_layout");
+    g_settings.erase("invert_look_y");
+}
+
 }  // namespace
 
 int main() {
@@ -516,6 +708,7 @@ int main() {
     TestArenaDefeatEnablesMenuKeys();
     TestPauseMenuSelectAndAbortKeys();
     TestLimiterReleaseKeyboardBinding();
+    TestControllerLayoutsAndClassicAnalog();
     if (g_failures != 0) {
         std::fprintf(stderr, "FAILED: %d failure(s)\n", g_failures);
         return 1;

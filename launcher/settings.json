@@ -392,14 +392,16 @@
      "kind": "choice",
      "values": [
       "classic",
+      "classic_analog",
       "modern"
      ],
      "labels": [
       "Classic",
+      "Classic + Analog",
       "Modern"
      ],
      "default": "classic",
-     "help": "Modern is an AC6-style twin-stick layout for missions and the arena: left stick moves, right stick looks, R2 fires, L2 blade. Menus stay normal."
+     "help": "Classic uses original PS2 buttons (rebindable in AC2's in-game Key Assign). Classic + Analog keeps your in-game Key Assign buttons and binds the left stick to move/strafe and right stick to turn/look. Modern uses an AC6-style twin-stick preset (R2 fire, L2 blade). Menus stay normal."
     },
     {
      "key": "invert_look_y",
@@ -414,7 +416,7 @@
       "On"
      ],
      "default": "off",
-     "help": "With the Modern controller layout, pushing the right stick up looks down."
+     "help": "With Classic + Analog or Modern controller layout, pushing the right stick up looks down."
     },
     {
      "key": "mouse_look",
