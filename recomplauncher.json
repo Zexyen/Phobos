@@ -334,9 +334,10 @@
       "id": "controller_layout",
       "label": "Controller Layout",
       "group": "Controls",
-      "help": "Classic uses original PS2 controls; Modern uses a twin-stick layout during missions and arena.",
+      "help": "Classic uses original PS2 controls; Classic + Analog keeps in-game Key Assign buttons and adds twin-stick move/look; Modern uses an AC6-style twin-stick preset.",
       "choices": [
         { "label": "Classic", "set": { "controller_layout": "classic" } },
+        { "label": "Classic + Analog", "set": { "controller_layout": "classic_analog" } },
         { "label": "Modern (Twin-Stick)", "set": { "controller_layout": "modern" } }
       ],
       "defaults": { "controller_layout": "classic" }
@@ -345,13 +346,12 @@
       "id": "invert_look_y",
       "label": "Invert Look Y",
       "group": "Controls",
-      "help": "Invert vertical right-stick look in Modern controller layout.",
+      "help": "Invert vertical right-stick look in Classic + Analog and Modern controller layouts.",
       "choices": [
         { "label": "Off", "set": { "invert_look_y": "off" } },
         { "label": "On", "set": { "invert_look_y": "on" } }
       ],
-      "defaults": { "invert_look_y": "off", "controller_layout": "classic" },
-      "when": { "controller_layout": "modern" }
+      "defaults": { "invert_look_y": "off" }
     },
     {
       "id": "mouse_look",
