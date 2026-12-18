@@ -976,7 +976,7 @@ private:
         }
 
         if (screen_ == Screen::kMods) {
-            constexpr int kModsItems = 4;  // 0: HD toggle, 1: HD scale, 2: Custom pack toggle, 3: Open folder
+            constexpr int kModsItems = 5;  // 0: HD tex, 1: HD scale, 2: HD fonts, 3: Custom pack, 4: Open folder
             if (edge[ui::kBack] || (has_mouse && (m_pressed & 4u))) {
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kBack);
                 ShowScreen(Screen::kTitle);
@@ -990,7 +990,7 @@ private:
                 mods_sel_ = (mods_sel_ + 1) % kModsItems;
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kMove);
             }
-            if (edge[ui::kAccept] || ((edge[ui::kLeft] || edge[ui::kRight]) && mods_sel_ < 3)) {
+            if (edge[ui::kAccept] || ((edge[ui::kLeft] || edge[ui::kRight]) && mods_sel_ < 4)) {
                 ActivateModsItem(mods_sel_);
             }
 
@@ -1196,12 +1196,18 @@ private:
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kDenied);
             }
         } else if (idx == 2) {
-            if (const ui::CatalogRow* r = ui::FindCatalogRow("texture_pack")) {
+            if (const ui::CatalogRow* r = ui::FindCatalogRow("hd_fonts")) {
                 const bool on = ui::IsOnValue(ui::CurrentSettingValue(*r, true));
                 ui::ApplySetting(*r, on ? "off" : "on", true);
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kStep);
             }
         } else if (idx == 3) {
+            if (const ui::CatalogRow* r = ui::FindCatalogRow("texture_pack")) {
+                const bool on = ui::IsOnValue(ui::CurrentSettingValue(*r, true));
+                ui::ApplySetting(*r, on ? "off" : "on", true);
+                ui::PlayLauncherSfx(ui::LauncherSfxCue::kStep);
+            }
+        } else if (idx == 4) {
             const std::string dir = ResolveTextureDir(*ctx_);
             if (ps2host::OpenFolderWithOs(dir)) {
                 ui::PlayLauncherSfx(ui::LauncherSfxCue::kConfirm);
@@ -1240,9 +1246,10 @@ private:
     }
 
     static ui::RectF ModsItemRect(int i) {
-        if (i == 0) return {476.0f, 148.0f, 742.0f, 64.0f};
-        if (i == 1) return {476.0f, 214.0f, 742.0f, 52.0f};
-        if (i == 2) return {476.0f, 316.0f, 742.0f, 64.0f};
+        if (i == 0) return {476.0f, 140.0f, 742.0f, 56.0f};
+        if (i == 1) return {476.0f, 198.0f, 742.0f, 44.0f};
+        if (i == 2) return {476.0f, 244.0f, 742.0f, 56.0f};
+        if (i == 3) return {476.0f, 336.0f, 742.0f, 56.0f};
         return {1018.0f, 540.0f, 200.0f, 42.0f};  // OPEN FOLDER
     }
 
@@ -1359,20 +1366,23 @@ private:
         ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(14), S(3.2f), "AC2 RECOMP \xc2\xb7 V" + ui::ToUpper(ctx_->game_version),
                               S(130.0f), S(74.0f), S(22.0f), ui::kMute);
 
-        // Compute PARTS tag (HD 4X / HD 2X / PACK / OFF).
+        // Compute PARTS tag (HD 4X / HD 2X / HD FONT / PACK / OFF).
         const ui::CatalogRow* hd_row = ui::FindCatalogRow("hd_textures");
         const ui::CatalogRow* hd_sc_row = ui::FindCatalogRow("hd_texture_scale");
+        const ui::CatalogRow* hf_row = ui::FindCatalogRow("hd_fonts");
         const ui::CatalogRow* tp_row = ui::FindCatalogRow("texture_pack");
         const bool hd_on = hd_row ? ui::IsOnValue(ui::CurrentSettingValue(*hd_row, true)) : true;
         const std::string hd_scale = hd_sc_row ? ui::ToUpper(ui::CurrentSettingValue(*hd_sc_row, true)) : "4X";
+        const bool hf_on = hf_row ? ui::IsOnValue(ui::CurrentSettingValue(*hf_row, true)) : true;
         const bool tp_on = tp_row ? ui::IsOnValue(ui::CurrentSettingValue(*tp_row, true)) : true;
         int tex_files = 0;
         {
             std::lock_guard<std::mutex> lock(async_lock_);
             tex_files = tex_files_;
         }
-        const bool parts_active = hd_on || (tp_on && tex_files > 0);
-        const std::string parts_tag = hd_on ? ("HD " + hd_scale) : (tp_on && tex_files > 0 ? "PACK" : "OFF");
+        const bool parts_active = hd_on || hf_on || (tp_on && tex_files > 0);
+        const std::string parts_tag =
+            hd_on ? ("HD " + hd_scale) : (hf_on ? "HD FONT" : (tp_on && tex_files > 0 ? "PACK" : "OFF"));
 
         // Left menu (01..06).
         struct MenuItem {
@@ -1709,9 +1719,11 @@ private:
 
         const ui::CatalogRow* hd_r = ui::FindCatalogRow("hd_textures");
         const ui::CatalogRow* sc_r = ui::FindCatalogRow("hd_texture_scale");
+        const ui::CatalogRow* hf_r = ui::FindCatalogRow("hd_fonts");
         const ui::CatalogRow* tp_r = ui::FindCatalogRow("texture_pack");
         const bool hd_on = hd_r ? ui::IsOnValue(ui::CurrentSettingValue(*hd_r, true)) : true;
         const std::string hd_sc = sc_r ? ui::ToUpper(ui::CurrentSettingValue(*sc_r, true)) : "4X";
+        const bool hf_on = hf_r ? ui::IsOnValue(ui::CurrentSettingValue(*hf_r, true)) : true;
         const bool tp_on = tp_r ? ui::IsOnValue(ui::CurrentSettingValue(*tp_r, true)) : true;
 
         std::string tex_dir;
@@ -1741,9 +1753,9 @@ private:
                                  "including custom AC paint schemes.",
                                  S(52.0f), ly, S(360.0f), S(130.0f), ui::kNoteText);
         ly = ui::DrawTextWrapped(cv, ui::kRajdhani600, Px(17), S(23.0f),
-                                 "Press Tab in-game to compare HD and original textures live. Custom PCSX2 PNG/DDS "
-                                 "packs override individual textures on top.",
-                                 S(52.0f), ly + S(10.0f), S(360.0f), S(100.0f), ui::kNoteText);
+                                 "HD UI Fonts (Phobos Type) replaces AC2's low-res menu, dialogue, and HUD fonts "
+                                 "with crisp high-res typography closely matching the original game.",
+                                 S(52.0f), ly + S(10.0f), S(360.0f), S(105.0f), ui::kNoteText);
         const std::string where_txt =
             tex_exists ? (std::to_string(tex_files) + " custom pack file" + (tex_files == 1 ? "" : "s") + " found.")
                        : "No custom pack folder yet. OPEN FOLDER creates it.";
@@ -1770,9 +1782,9 @@ private:
                         on ? ui::kIce : ui::Rgba{51, 84, 102, 255});
         };
 
-        draw_section_label(S(118.0f), "BUILT-IN MOD", "GPU UPSCALER");
-        const int row_t_px = Px(19);
-        const int row_sub_px = Px(14);
+        draw_section_label(S(112.0f), "BUILT-IN MODS", "GPU + FONTS");
+        const int row_t_px = Px(18);
+        const int row_sub_px = Px(13);
         const int row_st_px = Px(14);
         const int bdr = B(1);
 
@@ -1782,19 +1794,19 @@ private:
             const bool sel = (mods_sel_ == 0);
             if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
             cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
-            draw_switch(r.x + S(8.0f), r.y + S(21.0f), hd_on);
+            draw_switch(r.x + S(8.0f), r.y + S(17.0f), hd_on);
             ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_t_px, S(0.8f), "HD Texture Pack", r.x + S(68.0f),
-                                  r.y + S(8.0f), S(24.0f), sel ? ui::kWhite : ui::kText);
+                                  r.y + S(6.0f), S(22.0f), sel ? ui::kWhite : ui::kText);
             const float nw = ui::MeasureText(ui::kRajdhani600, row_t_px, S(0.8f), "HD Texture Pack");
             const float bx = r.x + S(68.0f) + nw + S(10.0f);
-            const float by = r.y + S(11.0f);
+            const float by = r.y + S(8.0f);
             cv.FillRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), {44, 159, 196, 46});
             cv.StrokeRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), ui::kLine, bdr);
             ui::DrawTextCentered(cv, ui::kOrbitron700, Px(10), S(1.2f), "BUILT-IN", bx, by, S(74.0f), S(18.0f),
                                  ui::kIce);
             ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f),
                                   "Upscales all decoded textures on the GPU (no extra disc assets needed).",
-                                  r.x + S(68.0f), r.y + S(34.0f), S(22.0f), ui::kMute);
+                                  r.x + S(68.0f), r.y + S(30.0f), S(20.0f), ui::kMute);
             const std::string st_txt = hd_on ? (hd_sc + " ON") : "OFF";
             const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), st_txt);
             ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), st_txt, r.x + r.w - sw - S(8.0f), r.y, r.h,
@@ -1808,7 +1820,7 @@ private:
             if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
             cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
             const u8 alpha = hd_on ? 255 : 120;
-            ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(18), S(0.8f), "Upscale resolution", r.x + S(8.0f), r.y, r.h,
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, Px(17), S(0.8f), "Upscale resolution", r.x + S(8.0f), r.y, r.h,
                                   ui::WithAlpha(sel ? ui::kWhite : ui::kText, alpha));
             ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f), "4x is sharpest; 2x uses less VRAM",
                                   r.x + S(178.0f), r.y, r.h, ui::WithAlpha(ui::kMute, alpha));
@@ -1817,20 +1829,45 @@ private:
                                   ui::WithAlpha(ui::kWhite, alpha));
         }
 
-        draw_section_label(S(286.0f), "CUSTOM TEXTURE PACK", "PCSX2 FORMAT");
-
-        // Row 2: Custom texture pack toggle.
+        // Row 2: HD UI Fonts (Phobos Type) toggle.
         {
             const ui::RectF r = R(ModsItemRect(2));
             const bool sel = (mods_sel_ == 2);
             if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
             cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
-            draw_switch(r.x + S(8.0f), r.y + S(21.0f), tp_on);
+            draw_switch(r.x + S(8.0f), r.y + S(17.0f), hf_on);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_t_px, S(0.8f), "HD UI Fonts (Phobos Type)", r.x + S(68.0f),
+                                  r.y + S(6.0f), S(22.0f), sel ? ui::kWhite : ui::kText);
+            const float nw = ui::MeasureText(ui::kRajdhani600, row_t_px, S(0.8f), "HD UI Fonts (Phobos Type)");
+            const float bx = r.x + S(68.0f) + nw + S(10.0f);
+            const float by = r.y + S(8.0f);
+            cv.FillRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), {44, 159, 196, 46});
+            cv.StrokeRect(int(std::round(bx)), int(std::round(by)), I(74), I(18), ui::kLine, bdr);
+            ui::DrawTextCentered(cv, ui::kOrbitron700, Px(10), S(1.2f), "BUILT-IN", bx, by, S(74.0f), S(18.0f),
+                                 ui::kIce);
+            ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f),
+                                  "Replaces low-res PS2 menu, dialogue, and HUD fonts with custom HD typography.",
+                                  r.x + S(68.0f), r.y + S(30.0f), S(20.0f), ui::kMute);
+            const char* st_txt = hf_on ? "ON" : "OFF";
+            const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), st_txt);
+            ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), st_txt, r.x + r.w - sw - S(8.0f), r.y, r.h,
+                                  hf_on ? ui::kWhite : ui::kMute);
+        }
+
+        draw_section_label(S(310.0f), "CUSTOM TEXTURE PACK", "PCSX2 FORMAT");
+
+        // Row 3: Custom texture pack toggle.
+        {
+            const ui::RectF r = R(ModsItemRect(3));
+            const bool sel = (mods_sel_ == 3);
+            if (sel) cv.FillRectGradH(int(r.x), int(r.y), int(r.w), int(r.h) - bdr, {63, 180, 255, 86}, {63, 180, 255, 10});
+            cv.FillRect(int(r.x), int(r.y + r.h) - bdr, int(r.w), bdr, {63, 180, 255, 36});
+            draw_switch(r.x + S(8.0f), r.y + S(17.0f), tp_on);
             ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_t_px, S(0.8f), "Use custom texture pack", r.x + S(68.0f),
-                                  r.y + S(8.0f), S(24.0f), sel ? ui::kWhite : ui::kText);
+                                  r.y + S(6.0f), S(22.0f), sel ? ui::kWhite : ui::kText);
             ui::DrawTextCenteredV(cv, ui::kRajdhani600, row_sub_px, S(0.4f),
                                   "Overrides built-in HD textures with PNG/DDS files in the pack folder.",
-                                  r.x + S(68.0f), r.y + S(34.0f), S(22.0f), ui::kMute);
+                                  r.x + S(68.0f), r.y + S(30.0f), S(20.0f), ui::kMute);
             const char* st_txt = tp_on ? "ON" : "OFF";
             const float sw = ui::MeasureText(ui::kOrbitron700, row_st_px, S(1.0f), st_txt);
             ui::DrawTextCenteredV(cv, ui::kOrbitron700, row_st_px, S(1.0f), st_txt, r.x + r.w - sw - S(8.0f), r.y, r.h,
@@ -1854,10 +1891,10 @@ private:
                               "Drop PNG or DDS texture replacements in this folder beside pc_settings.ini.", S(476.0f),
                               S(484.0f), S(26.0f), ui::kNoteText);
 
-        // Row 3: OPEN FOLDER button.
+        // Row 4: OPEN FOLDER button.
         {
-            const ui::RectF b = R(ModsItemRect(3));
-            const bool sel = (mods_sel_ == 3);
+            const ui::RectF b = R(ModsItemRect(4));
+            const bool sel = (mods_sel_ == 4);
             cv.DrawSlantBox(b.x, b.y, b.w, b.h, S(10.0f),
                             sel ? ui::Rgba{63, 180, 255, 145} : ui::Rgba{44, 159, 196, 78},
                             sel ? ui::kAmber : ui::kLine, std::max(1.0f, (sel ? 2.0f : 1.1f) * s));
@@ -1869,7 +1906,8 @@ private:
         const std::string band_txt = BandText(&band_bad);
         ui::DrawBand(cv, {S(36.0f), S(622.0f), S(1208.0f), S(38.0f)}, band_txt, band_bad, s);
         const std::string hd_foot =
-            hd_on ? ("Built-in HD Texture Pack (" + hd_sc + ") active") : "Built-in HD Texture Pack off";
+            (hd_on ? ("HD Textures (" + hd_sc + ")") : "HD Textures off") +
+            std::string(" \xc2\xb7 ") + (hf_on ? "Phobos HD Fonts on" : "Phobos HD Fonts off");
         const std::string foot = (tex_exists && tex_files > 0)
                                      ? (hd_foot + " \xc2\xb7 " + std::to_string(tex_files) + " custom file" +
                                         (tex_files == 1 ? "" : "s"))

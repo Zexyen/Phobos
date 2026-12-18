@@ -43,6 +43,7 @@
  */
 
 #include "widescreen.h"
+#include "hd_fonts.h"
 #include "high_fps.h"
 
 #include <algorithm>
@@ -870,9 +871,10 @@ u64 TransformScissorReg(u64 val, const AspectScale& scale, Anchor anchor) {
 // rewriting with HUD CLAMP_1 fix (REPEAT -> CLAMP) and menu header glyph UV
 // bleed fix (F_00232B90) into one walk over the packet.
 void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, const DrawScope& scope,
-                      bool rewrite_aspect = true, bool fix_hud_clamp = false, bool fix_menu_header_uv = false) {
+                      bool rewrite_aspect = true, bool fix_hud_clamp = false, bool fix_menu_header_uv = false,
+                      bool patch_dyn_font_tex0 = false, bool observe_tex0 = false) {
     const bool do_aspect = rewrite_aspect && scale.active;
-    if ((!do_aspect && !fix_hud_clamp && !fix_menu_header_uv) || word_count < 4) return;
+    if ((!do_aspect && !fix_hud_clamp && !fix_menu_header_uv && !patch_dyn_font_tex0) || word_count < 4) return;
     const u32 qwords = word_count / 4;
     u32 qi = 0;
     int ofx_gs = kOfxMainGs;
@@ -932,7 +934,7 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
                     }
                 }
             }
-            if (!do_aspect && !fix_hud_clamp) {
+            if (!do_aspect && !fix_hud_clamp && !patch_dyn_font_tex0 && !observe_tex0) {
                 qi += nloop * nreg;
                 continue;
             }
@@ -947,7 +949,15 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
                     } else if (reg == 0xEu) {
                         // A+D: 64-bit data in w[0..1], register address in w[2][7:0].
                         const u32 addr = qw[2] & 0xFFu;
-                        if (fix_hud_clamp && addr == 0x08u && qw[0] == 0u && qw[1] == 0u) {
+                        if (addr == 0x06u) {
+                            const u64 val = u64(qw[0]) | (u64(qw[1]) << 32);
+                            if (patch_dyn_font_tex0 && val == ac2::kMenuDynFontTex0Orig) {
+                                qw[0] = u32(ac2::kMenuDynFontTex0Patched & 0xFFFFFFFFull);
+                                qw[1] = u32(ac2::kMenuDynFontTex0Patched >> 32);
+                            } else if (observe_tex0) {
+                                ac2::HdFontsObserveHudTex0(val);
+                            }
+                        } else if (fix_hud_clamp && addr == 0x08u && qw[0] == 0u && qw[1] == 0u) {
                             // CLAMP_1 = 0 (REPEAT) -> 5 (CLAMP both S and T).
                             qw[0] = 5u;
                         } else if (do_aspect) {
@@ -1390,6 +1400,7 @@ void MsgTextDrawOverride(lifted::Context& c) {
         if (ps2host::hud::Hidden(next.id)) return;
     }
     ScopedDraw guard(next);
+    ac2::HdFontsEnsureMsgBox();
     F_00198D80(c);
 }
 
@@ -1429,6 +1440,7 @@ void PauseDrawOverride(lifted::Context& c) {
 
 void HudSprite44A0Override(lifted::Context& c) {
     const u64 tex0 = c.r[6];
+    ac2::HdFontsObserveHudTex0(tex0);
     const u32 st_ptr = u32(c.r[7]);
     float tw = 0.0f, th = 0.0f;
     const bool fix = HudTexDims(tex0, tw, th) && st_ptr != 0u;
@@ -1445,6 +1457,7 @@ void HudSprite44A0Override(lifted::Context& c) {
 
 void HudTexSetupOverride(lifted::Context& c) {
     const u64 tex0 = c.r[4];
+    ac2::HdFontsObserveHudTex0(tex0);
     const u32 gp = u32(c.r[28]);
     ps2host::Memory& mem = ps2host::GuestMemory();
     const u32 old_ptr = u32(mem.Read(gp + 0xFFFFBEDCu, 4));
@@ -1457,6 +1470,7 @@ void HudTexSetupOverride(lifted::Context& c) {
 
 void HudGlyph4800Override(lifted::Context& c) {
     const u64 tex0 = c.r[8];
+    ac2::HdFontsObserveHudTex0(tex0);
     const u32 gp = u32(c.r[28]);
     const u32 old_ptr = u32(ps2host::GuestMemory().Read(gp + 0xFFFFBEDCu, 4));
     F_00114800(c);
@@ -1465,6 +1479,7 @@ void HudGlyph4800Override(lifted::Context& c) {
 
 void HudGlyph4A98Override(lifted::Context& c) {
     const u64 tex0 = c.r[8];
+    ac2::HdFontsObserveHudTex0(tex0);
     const u32 gp = u32(c.r[28]);
     const u32 old_ptr = u32(ps2host::GuestMemory().Read(gp + 0xFFFFBEDCu, 4));
     F_00114A98(c);
@@ -1480,10 +1495,11 @@ void MenuHeaderTextOverride(lifted::Context& c) {
 // ------------------------------------------------------------------ GIF DMA interceptors
 
 void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void (*orig)(lifted::Context&),
-                          lifted::Context& c, bool fix_hud_clamp = false, bool fix_menu_header_uv = false) {
+                          lifted::Context& c, bool fix_hud_clamp = false, bool fix_menu_header_uv = false,
+                          bool patch_dyn_font_tex0 = false, bool observe_tex0 = false) {
     const AspectScale s = CurrentAspectScale();
     const bool need_aspect = s.active && scope.mode != DrawMode::kNone;
-    if ((!need_aspect && !fix_hud_clamp && !fix_menu_header_uv) || qwc == 0 || qwc > 4096u) {
+    if ((!need_aspect && !fix_hud_clamp && !fix_menu_header_uv && !patch_dyn_font_tex0 && !observe_tex0) || qwc == 0 || qwc > 4096u) {
         orig(c);
         return;
     }
@@ -1501,7 +1517,7 @@ void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void 
     std::memcpy(saved.data(), raw, byte_size);
 
     u32* words = reinterpret_cast<u32*>(raw);
-    RewriteGifStream(words, word_count, s, scope, need_aspect, fix_hud_clamp, fix_menu_header_uv);
+    RewriteGifStream(words, word_count, s, scope, need_aspect, fix_hud_clamp, fix_menu_header_uv, patch_dyn_font_tex0, observe_tex0);
     orig(c);
 
     // Restore original guest memory so cached/reused buffers are never mutated.
@@ -1511,7 +1527,9 @@ void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void 
 void GifSprSendOverride(lifted::Context& c) {
     // F_0010A980(a0 = scratchpad addr, a1 = qwc)
     const bool fix_clamp = g_hud_clamp_depth > 0;
-    if (g_scope.mode == DrawMode::kNone && !fix_clamp) {
+    const bool patch_dyn_font = ac2::HdFontsInDynamicText();
+    const bool observe_tex0 = ac2::HdFontsNeedsMenuAtlas();
+    if (g_scope.mode == DrawMode::kNone && !fix_clamp && !patch_dyn_font && !observe_tex0) {
         F_0010A980(c);
         return;
     }
@@ -1519,14 +1537,16 @@ void GifSprSendOverride(lifted::Context& c) {
     const u32 qwc = u32(c.r[5]);
     // F_0010A980 sets bit 31 (SPR) on MADR, so guest address is in scratchpad (0x70000000 | (addr & 0x3FFF)).
     const u32 spr_addr = 0x70000000u | (addr & 0x3FFFu);
-    RewriteAndCallGifDma(spr_addr, qwc, g_scope, F_0010A980, c, fix_clamp, false);
+    RewriteAndCallGifDma(spr_addr, qwc, g_scope, F_0010A980, c, fix_clamp, false, patch_dyn_font, observe_tex0);
 }
 
 void MenuGifSendOverride(lifted::Context& c) {
     // F_00232688(a0 = qwc): sends from scratchpad buffer *(gp + 0xFFFFB940 + idx*4).
     const AspectScale s = CurrentAspectScale();
     const bool fix_header_uv = g_menu_header_text_depth > 0;
-    if (!s.active && !fix_header_uv) {
+    const bool patch_dyn_font = ac2::HdFontsInDynamicText();
+    const bool observe_tex0 = ac2::HdFontsNeedsMenuAtlas();
+    if (!s.active && !fix_header_uv && !patch_dyn_font && !observe_tex0) {
         F_00232688(c);
         return;
     }
@@ -1545,13 +1565,16 @@ void MenuGifSendOverride(lifted::Context& c) {
     menu_scope.id.cell[1] = '?';
     menu_scope.id.cell[2] = 0;
 
-    RewriteAndCallGifDma(spr_addr, qwc, menu_scope, F_00232688, c, false, fix_header_uv);
+    RewriteAndCallGifDma(spr_addr, qwc, menu_scope, F_00232688, c, false, fix_header_uv, patch_dyn_font, observe_tex0);
 }
 
 void MenuGifRegOverride(lifted::Context& c) {
     // F_00232440(a0 = GS reg addr, a1 = 64-bit value): menu register write.
     const AspectScale s = CurrentAspectScale();
     const u32 reg = u32(c.r[4]);
+    if (reg == 0x06u && ac2::HdFontsNeedsMenuAtlas()) {
+        ac2::HdFontsObserveHudTex0(c.r[5]);
+    }
     if (s.active && (reg == 0x40u || reg == 0x41u)) {
         // SCISSOR_1 / SCISSOR_2 in menus: transform sub-region clip boxes to match centered menu UI.
         c.r[5] = TransformScissorReg(c.r[5], s, Anchor::kCentre);
@@ -1717,7 +1740,8 @@ void Path2MenuFilter(u32* words, u32 count, u32 from) {
         if ((1u + nloop) * 4u >= count) return;
     }
     const AspectScale s = CurrentAspectScale();
-    if (!s.active) return;
+    const bool observe_tex0 = ac2::HdFontsNeedsMenuAtlas();
+    if (!s.active && !observe_tex0) return;
     DrawScope p2_scope;
     p2_scope.mode = DrawMode::kAnchored2D;
     p2_scope.id.context = kCtxMenuPath2;
@@ -1727,7 +1751,7 @@ void Path2MenuFilter(u32* words, u32 count, u32 from) {
     p2_scope.id.cell[2] = 0;
     p2_scope.is_path2_menu = true;
     p2_scope.menu_span = g_menu_frame_vif.spans.empty() ? nullptr : g_menu_frame_vif.FindSpan(from);
-    RewriteGifStream(words, count, s, p2_scope);
+    RewriteGifStream(words, count, s, p2_scope, s.active, false, false, false, observe_tex0);
 }
 
 // ------------------------------------------------------------------ Registration helpers
@@ -1756,6 +1780,7 @@ int CurrentAspectIndex() {
 }  // namespace
 
 void WidescreenOnFrame() {
+    SyncHdFontsFromSettings();
     if (HudCornersEnabled() != g_last_hud_corners) {
         ApplyHudGameConfig();
     }

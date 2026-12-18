@@ -121,6 +121,8 @@ class Validation(unittest.TestCase):
         ok(self.catalog, "hd_textures", "off")
         ok(self.catalog, "hd_texture_scale", "2x")
         ok(self.catalog, "hd_texture_scale", "4x")
+        ok(self.catalog, "hd_fonts", "on")
+        ok(self.catalog, "hd_fonts", "off")
         ok(self.catalog, "hdr", "off")
         ok(self.catalog, "hdr", "on")
         ok(self.catalog, "hdr_peak_nits", "400")
@@ -142,6 +144,7 @@ class Validation(unittest.TestCase):
         self.bad("resolution", "7x")
         self.bad("hd_textures", "maybe")
         self.bad("hd_texture_scale", "8x")
+        self.bad("hd_fonts", "maybe")
         self.bad("hdr", "auto")
         self.bad("hdr_peak_nits", "300")
         self.bad("hdr_peak_nits", "1050")
@@ -182,10 +185,10 @@ class Validation(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             launcher = make_launcher(root)
             for key, value in (("antialiasing", "smaa"), ("hd_textures", "off"), ("hd_texture_scale", "2x"),
-                               ("texture_pack_dir", "/p"), ("vsync", "on")):
+                               ("hd_fonts", "off"), ("texture_pack_dir", "/p"), ("vsync", "on")):
                 launcher.set_setting({"key": key, "value": value})
             values = launcher.defaults({"tab": "graphics"})["settings"]["values"]
-            self.assertEqual(values, {"hd_textures": "off", "hd_texture_scale": "2x",
+            self.assertEqual(values, {"hd_textures": "off", "hd_texture_scale": "2x", "hd_fonts": "off",
                                       "texture_pack_dir": "/p", "vsync": "on"})
             with self.assertRaises(affogato.ApiError):
                 launcher.defaults({"tab": "nope"})

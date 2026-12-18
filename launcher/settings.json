@@ -305,6 +305,22 @@
      "screen": "mods"
     },
     {
+     "key": "hd_fonts",
+     "label": "HD UI Fonts (Phobos Type)",
+     "kind": "choice",
+     "values": [
+      "on",
+      "off"
+     ],
+     "labels": [
+      "On",
+      "Off"
+     ],
+     "default": "on",
+     "help": "Replaces Armored Core 2's low-resolution PS2 menu, dialogue, and HUD fonts with the built-in Phobos Type HD font package closely mimicking the game's original typography.",
+     "screen": "mods"
+    },
+    {
      "key": "texture_pack",
      "label": "Texture pack",
      "kind": "choice",
