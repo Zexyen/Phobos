@@ -207,7 +207,10 @@ s32 Call(u32 procedure, const std::vector<u8>& data) {
     case 0xE0: return s32(mixer::StartStream(u16(w(1)), u16(w(2)), w(3), w(4)));
     case 0xF0: return s32(mixer::StreamStatus(u16(w(1))));
     case 0x100: mixer::SetRawCoreAttr(u16(w(1)), u16(w(2))); return 0;
-    case 0x1000: return mixer::UploadSampleData(u16(w(1)), 0, w(2), w(3), w(4)) == w(4) ? 0 : -1;  // sceHSyn_VoiceTrans
+    case 0x1000: {
+        const u32 expected = (w(4) + 63u) & ~63u;
+        return mixer::UploadSampleData(u16(w(1)), 0, w(2), w(3), w(4)) == expected ? 0 : -1;  // sceHSyn_VoiceTrans
+    }
     case 0x1010: return syn::Load(w(1), w(2), w(3), w(4));
     case 0x1030: return syn::AllNoteOff(w(1));
     case 0x1040: syn::SetPortPriority(w(1), u8(w(2))); return 0;

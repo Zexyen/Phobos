@@ -27,6 +27,7 @@ void RegisterHighFpsOverrides();
 void HighFpsOnVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_skipping);
 void HighFpsAfterVsyncSwap(lifted::Context& c, bool in_mission_loop, bool cutscene_skipping);
 bool HighFpsShouldSkipStep();
+bool HighFpsMenuPaused();
 bool HighFpsOnTerrainBuild(lifted::Context& c);
 bool HighFpsOnSceneRender(lifted::Context& c);
 bool HighFpsOnHudRender(lifted::Context& c);

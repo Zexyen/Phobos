@@ -177,6 +177,9 @@ constexpr u32 kAddrMenuViewScreenMatrix = 0x001B3D90u;
 constexpr u32 kAddrOpCameraFov = 0x001AB6E0u;
 constexpr u32 kMainProjMatrix = 0x002B5880u;
 constexpr u32 kShadowProjMatrix = 0x002B5900u;
+constexpr u32 kViewMatrix = 0x002B5A00u;
+constexpr u32 kViewProjMatrix = 0x002B5C00u;
+constexpr u32 kRenderViewProjMatrix = 0x002B5D80u;
 constexpr u32 kMenuProjMatrix = 0x003EFD00u;
 
 constexpr u32 kAddrGifSprSend = 0x0010A980u;
@@ -309,6 +312,33 @@ bool MenuExtendedEnabled();
 float PlaceMenuProjX(float cx, float sx, bool edge_anchor);
 bool g_last_menu_extended = true;
 
+void RefreshMainViewProj(ps2host::Memory& mem) {
+    float v[16], p[16];
+    for (int i = 0; i < 16; ++i) {
+        v[i] = BitsToFloat(u32(mem.Read(kViewMatrix + u32(i * 4), 4)));
+        p[i] = BitsToFloat(u32(mem.Read(kMainProjMatrix + u32(i * 4), 4)));
+        if (!std::isfinite(v[i]) || !std::isfinite(p[i])) return;
+    }
+    auto dot3 = [](const float* a, const float* b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; };
+    constexpr float kTol = 0.02f;
+    for (int r = 0; r < 3; ++r) {
+        if (std::fabs(dot3(v + 4 * r, v + 4 * r) - 1.0f) >= kTol) return;
+    }
+    if (std::fabs(dot3(v, v + 4)) >= kTol || std::fabs(dot3(v, v + 8)) >= kTol ||
+        std::fabs(dot3(v + 4, v + 8)) >= kTol) {
+        return;
+    }
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            const float val = v[r * 4 + 0] * p[0 * 4 + c] + v[r * 4 + 1] * p[1 * 4 + c] +
+                              v[r * 4 + 2] * p[2 * 4 + c] + v[r * 4 + 3] * p[3 * 4 + c];
+            const u32 bits = FloatToBits(val);
+            mem.Write(kViewProjMatrix + u32((r * 4 + c) * 4), bits, 4);
+            mem.Write(kRenderViewProjMatrix + u32((r * 4 + c) * 4), bits, 4);
+        }
+    }
+}
+
 void ApplyLiveMainProjection(const AspectScale& s) {
     ps2host::Memory& mem = ps2host::GuestMemory();
     if (g_proj_valid && (s.sx != g_proj_applied_sx || s.sy != g_proj_applied_sy)) {
@@ -316,6 +346,9 @@ void ApplyLiveMainProjection(const AspectScale& s) {
         mem.Write(kMainProjMatrix + 0x14u, FloatToBits(g_proj_base_m11 * s.sy), 4);
         g_proj_applied_sx = s.sx;
         g_proj_applied_sy = s.sy;
+        // Recompute ViewProj = View * Proj immediately so aspect changes
+        // appear live on paused frames where camera update F_00154630 is skipped.
+        RefreshMainViewProj(mem);
     }
     if (g_menu_proj_valid &&
         (s.sx != g_menu_proj_applied_sx || s.sy != g_menu_proj_applied_sy ||
