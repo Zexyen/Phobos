@@ -1635,12 +1635,20 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
     if (s0 == 0u || hi <= lo) return;
 
     ps2host::Memory& mem = ps2host::GuestMemory();
-    const float mid_x0 = BitsToFloat(u32(mem.Read(s0 + 0xA0u, 4)));
+    // Live animated inner X bounds (+0xA0/+0xB0) split 3-slice kExtendBar caps
+    // cleanly on the current frame. Resting target bounds (+0x10..+0x1C) stay
+    // invariant while F_001B5360/F_001B62C0/F_001B6C30 expand windows from
+    // center on open and stretch them past the screen edges on close; using
+    // them for classification keeps closing split footers (e.g. Shop 0..480)
+    // from falsely setting has_full_footer and shifting Credits text to kLeft.
+    const float cur_mid_x0 = BitsToFloat(u32(mem.Read(s0 + 0xA0u, 4)));
+    const float cur_mid_x1 = BitsToFloat(u32(mem.Read(s0 + 0xB0u, 4)));
+    const float mid_x0 = BitsToFloat(u32(mem.Read(s0 + 0x10u, 4)));
     // Window Y coordinates in 0x01D1DA00 are in 448-line frame coords; F_001B9228
     // halves them (<< 3 instead of << 4) into 224-line GS field coords.
-    const float y0 = BitsToFloat(u32(mem.Read(s0 + 0xA4u, 4))) * 0.5f;
-    const float mid_x1 = BitsToFloat(u32(mem.Read(s0 + 0xB0u, 4)));
-    const float y1 = BitsToFloat(u32(mem.Read(s0 + 0xB4u, 4))) * 0.5f;
+    const float y0 = BitsToFloat(u32(mem.Read(s0 + 0x14u, 4))) * 0.5f;
+    const float mid_x1 = BitsToFloat(u32(mem.Read(s0 + 0x18u, 4)));
+    const float y1 = BitsToFloat(u32(mem.Read(s0 + 0x1Cu, 4))) * 0.5f;
     const float left_w = BitsToFloat(u32(mem.Read(s0 + 0x48u, 4)));
     const float right_w = BitsToFloat(u32(mem.Read(s0 + 0x4Cu, 4)));
     const float full_x0 = mid_x0 - left_w;
@@ -1649,8 +1657,8 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
     MenuPacketSpan sp;
     sp.lo = lo;
     sp.hi = hi;
-    sp.mid_x0_gs = kOfxMainGs + int(std::lround(mid_x0 * 16.0f));
-    sp.mid_x1_gs = kOfxMainGs + int(std::lround(mid_x1 * 16.0f));
+    sp.mid_x0_gs = kOfxMainGs + int(std::lround(cur_mid_x0 * 16.0f));
+    sp.mid_x1_gs = kOfxMainGs + int(std::lround(cur_mid_x1 * 16.0f));
 
     if (y0 >= 188.0f && full_x0 <= 64.0f && full_x1 >= 576.0f) {
         // Full-width bottom footer / description bar.
