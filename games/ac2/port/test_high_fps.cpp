@@ -314,14 +314,20 @@ InterruptWait::InterruptWait() = default;
 InterruptWait::~InterruptWait() = default;
 std::atomic<bool>& StopRequested() { return g_stop_requested; }
 bool WindowClosed() { return false; }
-bool PcMenuOpen() { return false; }
+bool g_pc_menu_open = false;
+int g_high_fps_steps_calls = 0;
+
+bool PcMenuOpen() { return g_pc_menu_open; }
 void KeepWindowAnswering() {}
 
 void HighFpsConfigure(const HighFpsGame&) {}
 bool HighFpsFrameSteps(u32, unsigned) { return true; }
 void HighFpsStepped() {}
 void HighFpsPicture() {}
-int HighFpsSteps(unsigned, int) { return g_next_steps; }
+int HighFpsSteps(unsigned, int) {
+    ++g_high_fps_steps_calls;
+    return g_next_steps;
+}
 void HighFpsBlank() {}
 void HighFpsLeave(const char*) { g_high_fps_active = false; }
 bool HighFpsActive() { return g_high_fps_active; }
@@ -980,6 +986,75 @@ void TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps() {
     g_overrides.at(0x0010A8B8u)(leave_ctx);
 }
 
+void TestF9MenuPausesSimulationAt60AndHighFps() {
+    constexpr u32 kGameStateBase = 0x002B67D0u;
+    constexpr u32 kFrameCounterOffset = 0x12Cu;
+
+    // 1. 60 FPS mode: HighFpsActive() == false, HighFpsSteps() returns -1.
+    ps2host::g_pc_menu_open = false;
+    g_mem.Write(kGpBase + kGpFreezeCounter, 0u, 4);
+    g_mem.Write(kGameStateBase + kFrameCounterOffset, 100u, 4);
+    SetupAcAndCamera(0.0f, 10.0f, 10.0f);
+    RunMissionFrame(false, -1, 1.0f, 0.0f, 15.0f, 15.0f);
+    Check(!ac2::HighFpsShouldSkipStep(), "60 FPS unpaused frame runs simulation");
+    Check(!ac2::HighFpsMenuPaused(), "60 FPS unpaused frame reports HighFpsMenuPaused() == false");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 15.0f, 1e-4f, "60 FPS unpaused frame advances AC position");
+
+    // Open F9 menu while at 60 FPS: simulation must pause, rendering must continue.
+    ps2host::g_pc_menu_open = true;
+    const int renders_before = g_scene_render_calls;
+    const int steps_calls_before = ps2host::g_high_fps_steps_calls;
+    RunMissionFrame(false, -1, 1.0f, 0.0f, 99.0f, 99.0f);
+    Check(ac2::HighFpsShouldSkipStep(), "60 FPS F9 open sets HighFpsShouldSkipStep()");
+    Check(ac2::HighFpsMenuPaused(), "60 FPS F9 open reports HighFpsMenuPaused() == true");
+    Check(g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 1u, "60 FPS F9 open holds freeze counter at 1");
+    Check(ps2host::g_high_fps_steps_calls == steps_calls_before, "F9 pause does not advance HighFpsSteps");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 15.0f, 1e-4f, "60 FPS F9 open keeps AC position frozen");
+    Check(g_scene_render_calls == renders_before + 1, "60 FPS F9 open still renders scene for live preview");
+
+    // Simulate frame counter bump during paused frame; next VsyncSwap restores it.
+    g_mem.Write(kGameStateBase + kFrameCounterOffset, 101u, 4);
+    RunMissionFrame(false, -1, 1.0f, 0.0f, 120.0f, 120.0f);
+    Check(g_mem.Read(kGameStateBase + kFrameCounterOffset, 4) == 100u,
+          "60 FPS F9 pause restores mission frame counter");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 15.0f, 1e-4f, "second 60 FPS F9 paused frame stays frozen");
+
+    // Close F9 menu: simulation resumes and freeze counter is restored.
+    ps2host::g_pc_menu_open = false;
+    RunMissionFrame(false, -1, 1.0f, 0.0f, 25.0f, 25.0f);
+    Check(!ac2::HighFpsShouldSkipStep(), "60 FPS F9 close clears HighFpsShouldSkipStep()");
+    Check(!ac2::HighFpsMenuPaused(), "60 FPS F9 close clears HighFpsMenuPaused()");
+    Check(g_mem.Read(kGpBase + kGpFreezeCounter, 4) == 0u, "60 FPS F9 close restores freeze counter to 0");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 25.0f, 1e-4f, "60 FPS F9 close resumes AC movement");
+
+    // 2. High FPS mode: opening F9 freezes simulation AND keeps picture_t frozen (no drift).
+    SetupAcAndCamera(0.0f, 10.0f, 10.0f);
+    RunMissionFrame(true, 1, 1.0f, 0.0f, 10.0f, 10.0f);
+    RunMissionFrame(true, 1, 1.0f, 0.0f, 20.0f, 20.0f);
+    RunMissionFrame(true, 0, 0.25f, 0.0f, 99.0f, 99.0f);
+    CheckNear(g_ac_bone_x_at_terrain_build, 12.5f, 1e-4f, "high-FPS non-step baseline renders at t=0.25 (x=12.5)");
+
+    ps2host::g_pc_menu_open = true;
+    const int hf_renders_before = g_scene_render_calls;
+    const int hf_steps_before = ps2host::g_high_fps_steps_calls;
+    // Even if ps2host::HighFpsPictureTime() reports 0.90 now, frozen picture_t must stay 0.25.
+    RunMissionFrame(true, 1, 0.90f, 0.0f, 80.0f, 80.0f);
+    Check(ac2::HighFpsMenuPaused(), "high-FPS F9 open reports HighFpsMenuPaused() == true");
+    Check(ps2host::g_high_fps_steps_calls == hf_steps_before, "high-FPS F9 pause does not call HighFpsSteps");
+    Check(g_scene_render_calls == hf_renders_before + 1, "high-FPS F9 pause keeps rendering scene");
+    CheckNear(g_ac_bone_x_at_terrain_build, 12.5f, 1e-4f, "high-FPS F9 pause keeps interpolated pose frozen at t=0.25");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 20.0f, 1e-4f, "high-FPS F9 pause keeps canonical AC position frozen");
+
+    // Closing F9 resumes stepping normally.
+    ps2host::g_pc_menu_open = false;
+    RunMissionFrame(true, 1, 1.0f, 0.0f, 30.0f, 30.0f);
+    Check(!ac2::HighFpsMenuPaused(), "high-FPS F9 close clears HighFpsMenuPaused()");
+    CheckNear(ReadFloat(kAcObjAddr + 0x10u), 30.0f, 1e-4f, "high-FPS F9 close resumes simulation");
+
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(0x0010A8B8u)(leave_ctx);
+}
+
 }  // namespace
 
 int main() {
@@ -991,6 +1066,7 @@ int main() {
     TestBoosterFlameMatrixInterpolatedAndRestored();
     TestLockOnBoxAndReticleSmoothAtHighFps();
     TestWeatherOverlayNoFlickerAndSmoothScrollAtHighFps();
+    TestF9MenuPausesSimulationAt60AndHighFps();
 
     if (g_failures > 0) {
         std::fprintf(stderr, "%d test(s) FAILED\n", g_failures);

@@ -550,6 +550,9 @@ const std::vector<u32>& GetSpaceBackdrop(int w, int h);
 void DrawTunnelRings(Canvas& cv, float phase);
 /* Cached static backdrop (space + rays + static hex rings), used by the F9 panel. */
 const std::vector<u32>& GetStaticBackdrop(int w, int h);
+/* Cached side-drawer backdrop (space + scanlines + subtle framing + glowing
+   right edge divider), used by the left-docked in-game F9 settings panel. */
+const std::vector<u32>& GetSidePanelBackdrop(int w, int h);
 
 enum class HintAction : u8 { kSelect, kBack, kDefault };
 
@@ -620,6 +623,7 @@ void ResetSetting(const CatalogRow& r, bool launcher_mode = false);
 struct SettingsLayout {
     int w = 1280, h = 720;
     float s = 1.0f;
+    bool side_panel = false;
 
     RectF main_panel;
     RectF prev_panel;
@@ -676,7 +680,7 @@ enum NavInput : int {
 std::array<bool, kNavInputs> ReadNavInputs();
 
 SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs,
-                                     PromptStyle style = PromptStyle::kPlayStation);
+                                     PromptStyle style = PromptStyle::kPlayStation, bool side_panel = false);
 /* Renders the SYSTEM settings UI onto an already-prepared backdrop Canvas (w x h). */
 void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_mode, SettingsLayout* out_layout = nullptr);
 /* Handles keyboard/pad/mouse input for the SYSTEM settings UI.

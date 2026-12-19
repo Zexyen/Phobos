@@ -25,6 +25,7 @@
 #include "affogato_ui.h"
 #include "controls.h"
 #include "hd_fonts.h"
+#include "high_fps.h"
 #include "launcher_sfx.h"
 #include "prompts.h"
 #include "sound/spatial.h"
@@ -603,6 +604,71 @@ const std::vector<u32>& GetStaticBackdrop(int w, int h) {
     return c.pixels;
 }
 
+const std::vector<u32>& GetSidePanelBackdrop(int w, int h) {
+    static BackdropCache c;
+    if (c.w == w && c.h == h && c.pixels.size() == std::size_t(w) * std::size_t(h)) return c.pixels;
+    c.w = w;
+    c.h = h;
+    c.pixels.assign(std::size_t(w) * std::size_t(h), PackBgra(kVoid.r, kVoid.g, kVoid.b));
+
+    const float cx = float(w) * 0.85f;
+    const float cy = float(h) * 0.36f;
+    const float rx = std::max(1.0f, float(w) * 1.15f);
+    const float ry = std::max(1.0f, float(h) * 0.72f);
+    const float inv_sy = 720.0f / float(std::max(1, h));
+
+    for (int y = 0; y < h; ++y) {
+        const float dy = (float(y) - cy) / ry;
+        const int src_y = int(std::floor(float(y) * inv_sy + 1e-4f));
+        const float scan = (src_y % 3 == 0) ? 0.88f : 1.0f;
+        for (int x = 0; x < w; ++x) {
+            const float dx = (float(x) - cx) / rx;
+            const float d = std::min(1.0f, std::sqrt(dx * dx + dy * dy));
+            float r, g, b;
+            if (d < 0.55f) {
+                const float t = d / 0.55f;
+                r = kBgCenter.r + (kBgMid.r - kBgCenter.r) * t;
+                g = kBgCenter.g + (kBgMid.g - kBgCenter.g) * t;
+                b = kBgCenter.b + (kBgMid.b - kBgCenter.b) * t;
+            } else {
+                const float t = (d - 0.55f) / 0.45f;
+                r = kBgMid.r + (kVoid.r - kBgMid.r) * t;
+                g = kBgMid.g + (kVoid.g - kBgMid.g) * t;
+                b = kBgMid.b + (kVoid.b - kBgMid.b) * t;
+            }
+            const float edge_fade = 1.0f - 0.16f * std::max(0.0f, 1.0f - float(x) / std::max(1.0f, float(w) * 0.25f));
+            const float mul = scan * edge_fade;
+            c.pixels[std::size_t(y) * std::size_t(w) + std::size_t(x)] =
+                PackBgra(u8(std::clamp(r * mul, 0.0f, 255.0f)), u8(std::clamp(g * mul, 0.0f, 255.0f)),
+                         u8(std::clamp(b * mul, 0.0f, 255.0f)));
+        }
+    }
+
+    Canvas cv{w, h, &c.pixels};
+    const float s = std::min(float(w) / 540.0f, float(h) / 720.0f);
+    // Subtle perspective rays radiating from the right seam to tie into the Phobos theme.
+    const float vx = float(w) * 1.12f;
+    const float vy = float(h) * 0.34f;
+    const Rgba ray_col = {29, 111, 216, 40};
+    const Canvas::Pt rays[4] = {
+        {-float(w) * 0.4f, float(h) * 1.15f},
+        {-float(w) * 0.5f, float(h) * 0.55f},
+        {-float(w) * 0.5f, -float(h) * 0.05f},
+        {float(w) * 0.25f, -float(h) * 0.35f},
+    };
+    for (const Canvas::Pt& pt : rays) cv.DrawLineAA(vx, vy, pt.x, pt.y, ray_col, std::max(1.0f, s));
+
+    // Crisp right-edge divider separating the side drawer from the live game viewport.
+    const int div_w = std::max(2, int(std::round(2.0f * s)));
+    const int glow_w = std::max(4, int(std::round(6.0f * s)));
+    if (w > glow_w + div_w) {
+        cv.FillRectGradH(w - div_w - glow_w, 0, glow_w, h, {63, 180, 255, 0}, {63, 180, 255, 64});
+    }
+    cv.FillRect(std::max(0, w - div_w), 0, div_w, h, kLine);
+    cv.FillRect(std::max(0, w - 1), 0, 1, h, WithAlpha(kIce, 220));
+    return c.pixels;
+}
+
 // ------------------------------------------------------------------ Shared Chrome Primitives
 
 void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& crumb_bold, float s) {
@@ -628,6 +694,40 @@ void DrawHeaderStrip(Canvas& cv, const std::string& title, const std::string& cr
     const float bar_w = std::max(S(40), crumb_x - bar_x - S(18));
     cv.DrawRightSlantBox(bar_x, S(35), bar_w, S(22), S(14), {44, 159, 196, 140}, {44, 159, 196, 38}, kLine,
                          std::max(1.0f, 1.1f * s));
+}
+
+static void DrawSideHeaderStrip(Canvas& cv, const std::string& title, bool paused, float s, float sy) {
+    const float pad_x = 14.0f * s;
+    const float hdr_y = 12.0f * sy;
+    const float hdr_h = 38.0f * sy;
+    const int ttl_px = std::max(13, int(std::round(24.0f * s)));
+    float asc = 0, desc = 0;
+    VerticalMetrics(kOrbitron900, ttl_px, &asc, &desc);
+    const float baseline = hdr_y + (hdr_h + asc + desc * 0.5f) * 0.5f;
+    DrawTextOutlined(cv, kOrbitron900, ttl_px, 2.8f * s, title, pad_x, baseline, kIce, {4, 14, 28, 225},
+                     {95, 224, 255, 72}, s);
+    const float ttl_w = MeasureText(kOrbitron900, ttl_px, 2.8f * s, title);
+
+    const std::string badge = paused ? "PAUSED" : "SETTINGS";
+    const int badge_px = std::max(9, int(std::round(11.5f * s)));
+    const float badge_tw = MeasureText(kOrbitron700, badge_px, 1.4f * s, badge);
+    const float badge_w = badge_tw + 22.0f * s;
+    const float badge_h = 22.0f * sy;
+    const float badge_x = float(cv.w) - pad_x - badge_w;
+    const float badge_y = hdr_y + (hdr_h - badge_h) * 0.5f;
+    cv.DrawSlantBox(badge_x, badge_y, badge_w, badge_h, 7.0f * s,
+                    paused ? Rgba{255, 190, 60, 48} : Rgba{44, 159, 196, 48}, paused ? kAmber : kLine,
+                    std::max(1.0f, 1.1f * s));
+    DrawTextCentered(cv, kOrbitron700, badge_px, 1.4f * s, badge, badge_x + 4.0f * s, badge_y, badge_w - 8.0f * s,
+                     badge_h, paused ? kAmber : kIce);
+
+    const float bar_x = pad_x + ttl_w + 12.0f * s;
+    const float bar_w = badge_x - bar_x - 10.0f * s;
+    if (bar_w >= 24.0f * s) {
+        const float bar_h = 16.0f * sy;
+        cv.DrawRightSlantBox(bar_x, hdr_y + (hdr_h - bar_h) * 0.5f, bar_w, bar_h, 10.0f * s, {44, 159, 196, 130},
+                             {44, 159, 196, 36}, kLine, std::max(1.0f, 1.0f * s));
+    }
 }
 
 const char* ShoulderHintLabel(PromptStyle style, bool right) {
@@ -1097,11 +1197,87 @@ std::array<bool, kNavInputs> ReadNavInputs() {
 
 // ------------------------------------------------------------------ Shared Settings Screen
 
-SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs, PromptStyle style) {
+SettingsLayout ComputeSettingsLayout(int stage_w, int stage_h, const std::vector<ActiveTab>& tabs, PromptStyle style,
+                                     bool side_panel) {
     SettingsLayout l;
-    l.s = std::min(float(stage_w) / 1280.0f, float(stage_h) / 720.0f);
     l.w = stage_w;
     l.h = stage_h;
+    l.side_panel = side_panel;
+
+    if (side_panel) {
+        const float sx = float(stage_w) / 540.0f;
+        const float sy = float(stage_h) / 720.0f;
+        l.s = std::min(sx, sy);
+        const float s = l.s;
+        const float pad_x = 14.0f * s;
+        const float inner_w = std::max(200.0f, float(stage_w) - 2.0f * pad_x);
+
+        l.main_panel = {pad_x, 58.0f * sy, inner_w, 472.0f * sy};
+        l.prev_panel = {pad_x, l.main_panel.y + l.main_panel.h + 10.0f * sy, inner_w, 130.0f * sy};
+        l.band       = {0.0f, 0.0f, 0.0f, 0.0f};
+        l.foot       = {pad_x, l.prev_panel.y + l.prev_panel.h + 8.0f * sy, inner_w, 30.0f * sy};
+
+        const float tab_y = l.main_panel.y + 12.0f * sy;
+        const float tab_h = 30.0f * sy;
+        const float gap = 4.0f * s;
+        const float sh_w = 26.0f * s;
+        const float sh_h = std::min(tab_h - 4.0f * sy, 22.0f * s);
+        const float sh_y = tab_y + (tab_h - sh_h) * 0.5f;
+        const float tab_x0 = l.main_panel.x + 12.0f * s;
+        const float tab_x1 = l.main_panel.x + l.main_panel.w - 12.0f * s;
+
+        l.l1_btn = {tab_x0, sh_y, sh_w, sh_h};
+        l.r1_btn = {tab_x1 - sh_w, sh_y, sh_w, sh_h};
+
+        const float strip_x0 = tab_x0 + sh_w + gap;
+        const float strip_w = std::max(40.0f, (l.r1_btn.x - gap) - strip_x0);
+        const int tab_px = std::max(8, int(std::round(10.5f * s)));
+        std::vector<float> pref;
+        pref.reserve(tabs.size());
+        float total_pref = 0.0f;
+        for (const ActiveTab& at : tabs) {
+            const float tw = MeasureText(kOrbitron700, tab_px, 0.6f * s, at.tab->title);
+            const float bw = tw + 16.0f * s;
+            pref.push_back(bw);
+            total_pref += bw;
+        }
+        const float gaps_w = tabs.size() > 1 ? gap * float(tabs.size() - 1) : 0.0f;
+        const float avail = std::max(1.0f, strip_w - gaps_w);
+        const float scale_w = (total_pref > 0.0f) ? (avail / total_pref) : 1.0f;
+        float tx = strip_x0;
+        for (std::size_t i = 0; i < tabs.size(); ++i) {
+            const float bw = pref[i] * scale_w;
+            l.tab_rects.push_back({tx, tab_y, bw, tab_h});
+            tx += bw + gap;
+        }
+
+        l.row_h = 41.0f * sy;
+        const float rows_y = tab_y + tab_h + 10.0f * sy;
+        const float rows_h = 369.0f * sy;
+        l.rows_area = {l.main_panel.x + 12.0f * s, rows_y, l.main_panel.w - 30.0f * s, rows_h};
+        l.visible = std::max(1, int(std::floor(l.rows_area.h / l.row_h + 1e-3f)));
+
+        l.val_w = std::clamp(l.rows_area.w * 0.45f, 150.0f * s, 232.0f * s);
+        l.val_x = l.rows_area.x + l.rows_area.w - l.val_w - 4.0f * s;
+        l.arrow_w = 24.0f * s;
+        l.slider_x0 = l.val_x + l.arrow_w + 6.0f * s;
+        l.slider_x1 = l.slider_x0 + std::max(44.0f * s, l.val_w - 2.0f * l.arrow_w - 78.0f * s);
+
+        const float reset_w = 136.0f * s;
+        const float reset_h = 32.0f * sy;
+        l.reset_btn = {l.rows_area.x + l.rows_area.w - reset_w, l.main_panel.y + l.main_panel.h - reset_h - 10.0f * sy,
+                       reset_w, reset_h};
+
+        const std::vector<RectF> hint_rects = LayoutFooterHints(
+            l.foot, style,
+            {{HintAction::kDefault, "DEFAULT"}, {HintAction::kSelect, "SELECT"}, {HintAction::kBack, "BACK"}},
+            s * 0.88f);
+        l.hint_default = hint_rects[0];
+        l.hint_back = hint_rects[2];
+        return l;
+    }
+
+    l.s = std::min(float(stage_w) / 1280.0f, float(stage_h) / 720.0f);
     const float s = l.s;
     const auto S = [&](float v) { return v * s; };
 
@@ -1151,34 +1327,44 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     const int row_count = int(cur_tab.rows.size());
     st.sel = std::clamp(st.sel, 0, row_count);
 
+    const bool side_panel = !launcher_mode;
     const PromptStyle prompt_style = CurrentPromptStyle();
-    const SettingsLayout l = ComputeSettingsLayout(cv.w, cv.h, tabs, prompt_style);
+    const SettingsLayout l = ComputeSettingsLayout(cv.w, cv.h, tabs, prompt_style, side_panel);
     KeepSelectionVisible(st, l, row_count);
     if (out_layout) *out_layout = l;
 
     const float s = l.s;
+    const float sy = side_panel ? (float(cv.h) / 720.0f) : s;
     const auto S = [&](float v) { return v * s; };
     const int bdr = std::max(1, int(std::round(s)));
 
-    DrawHeaderStrip(cv, "SYSTEM", "SETTINGS", s);
+    if (side_panel) {
+        DrawSideHeaderStrip(cv, "SYSTEM", ac2::HighFpsMenuPaused(), s, sy);
+    } else {
+        DrawHeaderStrip(cv, "SYSTEM", "SETTINGS", s);
+    }
 
-    // Main settings chamfered panel (left).
-    cv.DrawChamferPanel(l.main_panel.x, l.main_panel.y, l.main_panel.w, l.main_panel.h, S(16), kPanelBg, kLine, true, s);
+    // Main settings chamfered panel.
+    cv.DrawChamferPanel(l.main_panel.x, l.main_panel.y, l.main_panel.w, l.main_panel.h, S(side_panel ? 12.0f : 16.0f),
+                        kPanelBg, kLine, true, s);
 
-    DrawShoulderGlyph(cv, l.l1_btn, prompt_style, false, s);
-    const int tab_px = std::max(9, int(std::round(S(13.5f))));
+    DrawShoulderGlyph(cv, l.l1_btn, prompt_style, false, side_panel ? s * 0.85f : s);
+    const int tab_px = std::max(8, int(std::round(S(side_panel ? 10.5f : 13.5f))));
+    const float tab_ls = S(side_panel ? 0.6f : 1.2f);
     for (int i = 0; i < int(tabs.size()); ++i) {
         const RectF& tr = l.tab_rects[std::size_t(i)];
         const bool active = (i == st.tab);
-        cv.DrawSlantBox(tr.x, tr.y, tr.w, tr.h, S(9), active ? kIce : Rgba{9, 32, 44, 110},
+        cv.DrawSlantBox(tr.x, tr.y, tr.w, tr.h, S(side_panel ? 6.0f : 9.0f), active ? kIce : Rgba{9, 32, 44, 110},
                         active ? kIce : kLineDim, std::max(1.0f, 1.1f * s));
-        DrawTextCentered(cv, kOrbitron700, tab_px, S(1.2f), tabs[std::size_t(i)].tab->title, tr.x + S(4), tr.y,
-                         tr.w - S(8), tr.h, active ? kDarkText : kMute);
+        DrawTextCentered(cv, kOrbitron700, tab_px, tab_ls, tabs[std::size_t(i)].tab->title, tr.x + S(3), tr.y,
+                         tr.w - S(6), tr.h, active ? kDarkText : kMute);
     }
-    DrawShoulderGlyph(cv, l.r1_btn, prompt_style, true, s);
+    DrawShoulderGlyph(cv, l.r1_btn, prompt_style, true, side_panel ? s * 0.85f : s);
 
-    const int row_px = std::max(11, int(std::round(S(18.5f))));
-    const int val_px = std::max(9, int(std::round(S(13.5f))));
+    const int row_px = std::max(10, int(std::round(S(side_panel ? 16.0f : 18.5f))));
+    const int val_px = std::max(8, int(std::round(S(side_panel ? 11.5f : 13.5f))));
+    const float row_ls = S(side_panel ? 0.8f : 1.2f);
+    const float val_ls = S(side_panel ? 0.6f : 1.0f);
     const int end_r = std::min(row_count, st.scroll + l.visible);
     for (int r = st.scroll; r < end_r; ++r) {
         const CatalogRow& row = *cur_tab.rows[std::size_t(r)];
@@ -1196,31 +1382,32 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
         cv.FillRect(int(l.rows_area.x), int(ry + l.row_h) - bdr, int(l.rows_area.w), bdr, {63, 180, 255, 34});
 
         const std::string lbl = ToUpper(row.label);
-        const float lbl_x = l.rows_area.x + S(14);
-        const float lbl_max = l.val_x - lbl_x - S(24);
-        const std::string shown_lbl = TruncateText(kRajdhani600, row_px, S(1.2f), lbl, lbl_max);
-        DrawTextCenteredV(cv, kRajdhani600, row_px, S(1.2f), shown_lbl, lbl_x, ry, l.row_h,
+        const float lbl_x = l.rows_area.x + S(side_panel ? 10.0f : 14.0f);
+        const float lbl_max = l.val_x - lbl_x - S(side_panel ? 18.0f : 24.0f);
+        const std::string shown_lbl = TruncateText(kRajdhani600, row_px, row_ls, lbl, lbl_max);
+        DrawTextCenteredV(cv, kRajdhani600, row_px, row_ls, shown_lbl, lbl_x, ry, l.row_h,
                           selected ? kWhite : kRowText);
 
         if (IsSettingModified(row, launcher_mode)) {
-            const float lw = MeasureText(kRajdhani600, row_px, S(1.2f), shown_lbl);
-            const int dot = std::max(4, int(std::round(S(6))));
-            cv.FillRect(int(lbl_x + lw + S(10)), int(ry + (l.row_h - float(dot)) * 0.5f), dot, dot, kAmber);
+            const float lw = MeasureText(kRajdhani600, row_px, row_ls, shown_lbl);
+            const int dot = std::max(4, int(std::round(S(5.5f))));
+            cv.FillRect(int(lbl_x + lw + S(8)), int(ry + (l.row_h - float(dot)) * 0.5f), dot, dot, kAmber);
         }
 
         const std::string cur_v = CurrentSettingValue(row, launcher_mode);
         const float cy = ry + l.row_h * 0.5f;
+        const float arrow_s = side_panel ? s * 0.85f : s;
         if (row.kind == SettingKind::kKey) {
             const std::string txt = waiting ? "PRESS A KEY" : ToUpper(DisplaySettingLabel(row, cur_v));
             const Rgba vcol = waiting ? kAmber : (txt == "NONE" ? kMute : kWhite);
-            DrawTextCentered(cv, kOrbitron700, val_px, S(1.1f), txt, l.val_x + l.arrow_w, ry,
+            DrawTextCentered(cv, kOrbitron700, val_px, val_ls, txt, l.val_x + l.arrow_w, ry,
                              l.val_w - 2.0f * l.arrow_w, l.row_h, vcol);
         } else if (row.kind == SettingKind::kSlider) {
-            DrawAmberArrow(cv, l.val_x + l.arrow_w * 0.5f, cy, s, false, selected);
-            DrawAmberArrow(cv, l.val_x + l.val_w - l.arrow_w * 0.5f, cy, s, true, selected);
+            DrawAmberArrow(cv, l.val_x + l.arrow_w * 0.5f, cy, arrow_s, false, selected);
+            DrawAmberArrow(cv, l.val_x + l.val_w - l.arrow_w * 0.5f, cy, arrow_s, true, selected);
 
             const float tw = l.slider_x1 - l.slider_x0;
-            const float th = std::max(6.0f, S(11));
+            const float th = std::max(6.0f, S(side_panel ? 10.0f : 11.0f));
             const float ty = cy - th * 0.5f;
             cv.FillRect(int(l.slider_x0), int(ty), int(tw), int(th), kWell);
             cv.StrokeRect(int(l.slider_x0), int(ty), int(tw), int(th), selected ? kIce : kLine, bdr);
@@ -1235,15 +1422,16 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
                             selected ? kIce : kCyan);
             }
             const std::string vtxt = DisplaySettingLabel(row, cur_v);
-            const float tx0 = l.slider_x1 + S(8);
+            const float tx0 = l.slider_x1 + S(6);
             const float tx_w = (l.val_x + l.val_w - l.arrow_w) - tx0;
-            DrawTextCentered(cv, kOrbitron700, val_px, S(0.8f), vtxt, tx0, ry, tx_w, l.row_h, kWhite);
+            DrawTextCentered(cv, kOrbitron700, val_px, S(side_panel ? 0.5f : 0.8f), vtxt, tx0, ry, tx_w, l.row_h,
+                             kWhite);
         } else {
-            DrawAmberArrow(cv, l.val_x + l.arrow_w * 0.5f, cy, s, false, selected);
-            DrawAmberArrow(cv, l.val_x + l.val_w - l.arrow_w * 0.5f, cy, s, true, selected);
+            DrawAmberArrow(cv, l.val_x + l.arrow_w * 0.5f, cy, arrow_s, false, selected);
+            DrawAmberArrow(cv, l.val_x + l.val_w - l.arrow_w * 0.5f, cy, arrow_s, true, selected);
             const std::string vtxt = ToUpper(DisplaySettingLabel(row, cur_v));
-            DrawTextCentered(cv, kOrbitron700, val_px, S(1.0f), vtxt, l.val_x + l.arrow_w + S(4), ry,
-                             l.val_w - 2.0f * l.arrow_w - S(8), l.row_h, selected ? kWhite : kText);
+            DrawTextCentered(cv, kOrbitron700, val_px, val_ls, vtxt, l.val_x + l.arrow_w + S(2), ry,
+                             l.val_w - 2.0f * l.arrow_w - S(4), l.row_h, selected ? kWhite : kText);
         }
     }
 
@@ -1260,15 +1448,95 @@ void RenderSettingsOnCanvas(Canvas& cv, SettingsScreenState& st, bool launcher_m
     }
 
     const bool reset_sel = (st.sel == row_count);
-    cv.DrawSlantBox(l.reset_btn.x, l.reset_btn.y, l.reset_btn.w, l.reset_btn.h, S(10),
+    cv.DrawSlantBox(l.reset_btn.x, l.reset_btn.y, l.reset_btn.w, l.reset_btn.h, S(side_panel ? 8.0f : 10.0f),
                     reset_sel ? Rgba{63, 180, 255, 145} : Rgba{44, 159, 196, 78}, reset_sel ? kAmber : kLine,
                     std::max(1.0f, (reset_sel ? 2.0f : 1.1f) * s));
-    DrawTextCentered(cv, kOrbitron700, std::max(9, int(std::round(S(13.5f)))), S(1.6f), "RESET TAB",
-                     l.reset_btn.x, l.reset_btn.y, l.reset_btn.w, l.reset_btn.h, reset_sel ? kWhite : kText);
+    DrawTextCentered(cv, kOrbitron700, std::max(8, int(std::round(S(side_panel ? 11.5f : 13.5f)))),
+                     S(side_panel ? 1.2f : 1.6f), "RESET TAB", l.reset_btn.x, l.reset_btn.y, l.reset_btn.w,
+                     l.reset_btn.h, reset_sel ? kWhite : kText);
 
-    // Right Spec / Preview chamfered panel.
-    cv.DrawChamferPanel(l.prev_panel.x, l.prev_panel.y, l.prev_panel.w, l.prev_panel.h, S(16), kPanelBg, kLine, true, s);
     const CatalogRow* sel_row = (st.sel < row_count) ? cur_tab.rows[std::size_t(st.sel)] : nullptr;
+
+    if (side_panel) {
+        // Subtle live-preview caption on bottom-left of main panel beside RESET TAB.
+        const int cap_px = std::max(9, int(std::round(S(13.0f))));
+        DrawTextCenteredV(cv, kRajdhani600, cap_px, S(0.8f), "CHANGES APPLY LIVE ON SCREEN", l.rows_area.x + S(4),
+                          l.reset_btn.y, l.reset_btn.h, kMute, l.reset_btn.x - l.rows_area.x - S(16));
+
+        // Bottom info / description / flash chamfered panel.
+        const bool flash_active = !st.flash.empty() && st.tick <= st.flash_until;
+        const Rgba info_border = (flash_active && st.flash_bad) ? kMars : (flash_active ? kAmber : kLine);
+        cv.DrawChamferPanel(l.prev_panel.x, l.prev_panel.y, l.prev_panel.w, l.prev_panel.h, S(12), kPanelBg,
+                            info_border, true, s);
+
+        const float px0 = l.prev_panel.x + S(14);
+        const float pw_inner = l.prev_panel.w - S(28);
+        const float top_y = l.prev_panel.y + 10.0f * sy;
+        const float top_h = 24.0f * sy;
+        const int ptab_px = std::max(9, int(std::round(S(12.5f))));
+
+        std::string def_txt;
+        if (sel_row) {
+            def_txt = "DEFAULT: " + ToUpper(DisplaySettingLabel(*sel_row, sel_row->def_val));
+        }
+        const int def_px = std::max(8, int(std::round(S(11.0f))));
+        const float def_w = def_txt.empty() ? 0.0f : MeasureText(kOrbitron700, def_px, S(0.6f), def_txt);
+        const float pill_max_w =
+            def_txt.empty() ? pw_inner : std::max(S(100), pw_inner - def_w - S(14));
+
+        const std::string pill_raw =
+            flash_active ? (st.flash_bad ? "NOTICE" : "UPDATED")
+                         : ToUpper(sel_row ? sel_row->label : std::string("RESET ") + cur_tab.tab->title);
+        const std::string pill_shown = TruncateText(kRajdhani700, ptab_px, S(1.6f), pill_raw, pill_max_w - S(28));
+        const float pill_w =
+            std::min(pill_max_w, MeasureText(kRajdhani700, ptab_px, S(1.6f), pill_shown) + S(32));
+        const Rgba pill_fill =
+            flash_active ? (st.flash_bad ? Rgba{196, 68, 44, 110} : Rgba{255, 190, 60, 88}) : Rgba{44, 159, 196, 95};
+        cv.DrawRightSlantBox(px0, top_y, pill_w, top_h, S(11), pill_fill, WithAlpha(pill_fill, 64), info_border,
+                             std::max(1.0f, 1.0f * s));
+        DrawTextCenteredV(cv, kRajdhani700, ptab_px, S(1.6f), pill_shown, px0 + S(10), top_y, top_h, kWhite);
+
+        if (!def_txt.empty()) {
+            const float dx = px0 + pw_inner - def_w;
+            DrawTextCenteredV(cv, kOrbitron700, def_px, S(0.6f), def_txt, dx, top_y, top_h, kMute);
+        }
+
+        const float body_y = top_y + top_h + 8.0f * sy;
+        const float body_h = std::max(24.0f, l.prev_panel.y + l.prev_panel.h - body_y - 10.0f * sy);
+        const int note_px = std::max(10, int(std::round(S(14.5f))));
+        const float note_lh = 18.5f * sy;
+        if (flash_active) {
+            DrawTextWrapped(cv, kRajdhani600, note_px, note_lh, st.flash, px0, body_y, pw_inner, body_h,
+                            st.flash_bad ? Rgba{255, 211, 192, 255} : kAmber);
+        } else if (sel_row && st.binding >= 0 && st.binding == st.sel) {
+            const std::string bind_msg = std::string("Press the new key for ") + sel_row->label + ". Esc cancels.";
+            DrawTextWrapped(cv, kRajdhani600, note_px, note_lh, bind_msg, px0, body_y, pw_inner, body_h, kAmber);
+        } else if (sel_row) {
+            DrawTextWrapped(cv, kRajdhani600, note_px, note_lh, sel_row->help, px0, body_y, pw_inner, body_h,
+                            kNoteText);
+        } else {
+            const std::string msg = std::string("RESET TAB puts every ") + ToLower(cur_tab.tab->title) +
+                                    " setting back to its default value.";
+            DrawTextWrapped(cv, kRajdhani600, note_px, note_lh, msg, px0, body_y, pw_inner, body_h, kNoteText);
+        }
+
+        const std::vector<RectF> hint_rects = DrawFooterHints(
+            cv, l.foot, prompt_style,
+            {{HintAction::kDefault, "DEFAULT"}, {HintAction::kSelect, "SELECT"}, {HintAction::kBack, "BACK"}},
+            s * 0.88f);
+        const std::string foot_left = ps2host::OnPhone() ? "L3+R3 CLOSES" : "F9 CLOSES";
+        const int foot_px = std::max(9, int(std::round(S(12.5f))));
+        const float left_max_w =
+            hint_rects.empty() ? S(140) : std::max(0.0f, hint_rects.front().x - l.foot.x - S(12));
+        if (left_max_w >= S(56)) {
+            DrawTextCenteredV(cv, kOrbitron700, foot_px, S(0.8f), foot_left, l.foot.x, l.foot.y, l.foot.h, kMute,
+                              left_max_w);
+        }
+        return;
+    }
+
+    // Right Spec / Preview chamfered panel (full-screen launcher SYSTEM mode).
+    cv.DrawChamferPanel(l.prev_panel.x, l.prev_panel.y, l.prev_panel.w, l.prev_panel.h, S(16), kPanelBg, kLine, true, s);
 
     const float px0 = l.prev_panel.x + S(18);
     const float pw_inner = l.prev_panel.w - S(36);
@@ -1507,7 +1775,7 @@ bool HandleSettingsInput(SettingsScreenState& st, bool launcher_mode, const std:
         return true;
     }
 
-    const SettingsLayout l = ComputeSettingsLayout(stage_w, stage_h, tabs, CurrentPromptStyle());
+    const SettingsLayout l = ComputeSettingsLayout(stage_w, stage_h, tabs, CurrentPromptStyle(), !launcher_mode);
 
     auto apply_slider_at_x = [&](int row_idx) {
         if (row_idx < 0 || row_idx >= row_count) return;
@@ -1631,23 +1899,32 @@ struct InGamePanelState {
 InGamePanelState g_st;
 
 void ComputePanelStage(int ww, int wh, int* out_w, int* out_h) {
-    const int max_w = std::min(1280, std::max(320, ww - 32));
-    const int max_h = std::min(720, std::max(240, wh - 32));
-    const float s = std::min(float(max_w) / 1280.0f, float(max_h) / 720.0f);
-    *out_w = std::max(320, int(std::round(1280.0f * s)));
-    *out_h = std::max(240, int(std::round(720.0f * s)));
+    // Full-height left-docked side panel (~42% width on 16:9, capped at 45% of
+    // window width and 0.75 of window height) so the live game remains clearly
+    // visible on the right for real-time comparison.
+    const int h = std::max(240, wh);
+    const int ideal_w = int(std::round(float(h) * 0.75f));
+    const int max_side_w = int(std::round(float(ww) * 0.45f));
+    const int min_w = std::min(std::max(1, ww), 320);
+    *out_w = std::clamp(std::min(ideal_w, max_side_w), min_w, std::max(min_w, ww));
+    *out_h = h;
+}
+
+bool RenderSidePanelExact(int pw, int ph, std::vector<u32>* out_pixels) {
+    if (!out_pixels || pw < 240 || ph < 240) return false;
+    *out_pixels = ui::GetSidePanelBackdrop(pw, ph);
+    ui::Canvas cv{pw, ph, out_pixels};
+    ui::RenderSettingsOnCanvas(cv, g_st.ui, false);
+    return true;
 }
 
 bool RenderInGamePanel(int window_w, int window_h, std::vector<u32>* out_pixels, int* out_w = nullptr,
                        int* out_h = nullptr) {
-    int pw = 1280, ph = 720;
+    int pw = 540, ph = 720;
     ComputePanelStage(window_w, window_h, &pw, &ph);
     if (out_w) *out_w = pw;
     if (out_h) *out_h = ph;
-    *out_pixels = ui::GetStaticBackdrop(pw, ph);
-    ui::Canvas cv{pw, ph, out_pixels};
-    ui::RenderSettingsOnCanvas(cv, g_st.ui, false);
-    return true;
+    return RenderSidePanelExact(pw, ph, out_pixels);
 }
 
 void DrawIfNeeded(bool force = false) {
@@ -1662,6 +1939,7 @@ void DrawIfNeeded(bool force = false) {
     std::string key = std::to_string(g_st.ui.tab) + "/" + std::to_string(g_st.ui.sel) + "/" +
                       std::to_string(g_st.ui.scroll) + "/" + std::to_string(g_st.ui.binding) + "/" +
                       std::to_string(int(CurrentPromptStyle())) + "/" +
+                      std::to_string(ac2::HighFpsMenuPaused() ? 1 : 0) + "/" +
                       std::to_string(ww) + "x" + std::to_string(wh) + "/" + (flash_active ? g_st.ui.flash : "");
     for (const ui::CatalogRow* r : cur.rows) key += "|" + ui::CurrentSettingValue(*r, false);
     if (!force && key == g_st.last_draw_key) return;
@@ -1695,7 +1973,7 @@ void DrawIfNeeded(bool force = false) {
             std::fclose(f);
         }
     }
-    ps2host::SetWindowPanel(std::move(pixels), u32(pw), u32(ph));
+    ps2host::SetWindowPanel(std::move(pixels), u32(pw), u32(ph), ps2host::WindowPanelAlign::kLeftDock);
 }
 
 void ClosePanel() {
@@ -1709,6 +1987,7 @@ void ClosePanel() {
 
 void OpenPanel() {
     if (g_st.open) return;
+    ReleaseMouseCapture();
     g_st.open = true;
     g_st.ui.binding = -1;
     g_st.ui.sliding = false;
@@ -1751,11 +2030,12 @@ void UpdateSettingsPanel() {
         ps2host::PanelMouseState m;
         u32 ww = 1280, wh = 720;
         const bool has_win = ps2host::WindowPixelSize(&ww, &wh);
-        int pw = 1280, ph = 720;
+        int pw = 540, ph = 720;
         ComputePanelStage(int(ww), int(wh), &pw, &ph);
         const bool has_mouse = has_win && ps2host::TakePanelMouse(&m) && m.over;
-        const float mx = m.px - float((int(ww) - pw) / 2);
-        const float my = m.py - float((int(wh) - ph) / 2);
+        // Left-docked at (0, 0): window pixel coordinates map 1:1 into panel space.
+        const float mx = m.px;
+        const float my = m.py;
         if (ui::HandleSettingsInput(g_st.ui, false, edge, repeated, has_mouse, mx, my, m.held, m.pressed, m.wheel,
                                     m.moved, pw, ph)) {
             ClosePanel();
@@ -1784,7 +2064,7 @@ void RegisterSettingsPanel() {
 
 bool RenderSettingsPanel(int width, int height, std::vector<u32>* out_pixels) {
     if (!out_pixels || width < 320 || height < 240) return false;
-    return RenderInGamePanel(width + 32, height + 32, out_pixels);
+    return RenderSidePanelExact(width, height, out_pixels);
 }
 
 int SettingsPanelTabCount() { return int(ui::BuildSettingsTabs(false).size()); }
