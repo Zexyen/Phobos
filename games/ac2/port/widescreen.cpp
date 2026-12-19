@@ -103,8 +103,9 @@ extern void F_00106B40(lifted::Context& c);
 extern void F_0019EDE0(lifted::Context& c);
 extern void F_00269500(lifted::Context& c);
 
-// HUD / UI ST sprite emitters (/255.0f UV divisor + CLAMP=REPEAT fix)
-// and menu header text emitter (u1 = u0 + w + 1 bleed fix).
+// HUD / UI ST sprite emitters (/255.0f UV divisor + CLAMP=REPEAT fix),
+// menu header text emitter (u1 = u0 + w + 1 bleed fix), and Arena rank digit
+// emitter (w = stride + 1 UV bleed fix).
 extern void F_0010D5A8(lifted::Context& c);
 extern void F_001144A0(lifted::Context& c);
 extern void F_001146D8(lifted::Context& c);
@@ -113,6 +114,7 @@ extern void F_00114A98(lifted::Context& c);
 extern void F_0019ECE0(lifted::Context& c);
 extern void F_001A0008(lifted::Context& c);
 extern void F_00232B90(lifted::Context& c);
+extern void F_00257710(lifted::Context& c);
 
 // 34 HUD slot draw handlers (table at 0x003C2AA0).
 extern void F_00115CA8(lifted::Context& c);
@@ -226,6 +228,9 @@ constexpr u32 kAddrHudGlyph4A98 = 0x00114A98u;
 constexpr u32 kAddrUiSpriteECE0 = 0x0019ECE0u;
 constexpr u32 kAddrUiSpriteA0008 = 0x001A0008u;
 constexpr u32 kAddrMenuHeaderText = 0x00232B90u;
+constexpr u32 kAddrArenaRankDraw = 0x00257710u;
+constexpr u32 kArenaRankSingleTable = 0x00427CF8u;  // 10x {u, v, w=21, h=32}, 20px stride
+constexpr u32 kArenaRankDoubleTable = 0x00427D20u;  // 10x {u, v, w=17, h=32}, 16px stride
 
 // Context IDs for ps2host::hud keys ("hud.<context>.<object>.<cell>").
 constexpr u32 kCtxHud = 0x00115078u;
@@ -1528,6 +1533,47 @@ void MenuHeaderTextOverride(lifted::Context& c) {
     --g_menu_header_text_depth;
 }
 
+void ArenaRankDrawOverride(lifted::Context& c) {
+    // F_00257710 draws "RANK" and the rank number from the 128x128 Arena rank
+    // sheet (TBP=0x3040). Its 4-byte {u, v, w, h} tables store w=21 on the
+    // 20-texel-stride single-digit cells (0x00427CF8, ranks 0..9) and w=17 on
+    // the 16-texel-stride double-digit cells (0x00427D20, digits 0..9), causing
+    // both UV and screen width to overrun by 1 texel into the adjacent digit
+    // (and past u=128 on double digits 1 and 9). Trim w by 1 during the call
+    // and restore guest memory afterward.
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const s32 rank = s32(u32(c.r[4]));
+    u32 patched_addrs[2] = {};
+    u8 saved_vals[2] = {};
+    int patched_count = 0;
+
+    auto patch_w = [&](u32 w_addr, u8 expected, u8 fixed) {
+        for (int i = 0; i < patched_count; ++i) {
+            if (patched_addrs[i] == w_addr) return;
+        }
+        const u8 cur = u8(mem.Read(w_addr, 1));
+        if (cur == expected) {
+            mem.Write(w_addr, fixed, 1);
+            patched_addrs[patched_count] = w_addr;
+            saved_vals[patched_count] = cur;
+            ++patched_count;
+        }
+    };
+
+    if (rank >= 0 && rank < 10) {
+        patch_w(kArenaRankSingleTable + u32(rank) * 4u + 2u, 21u, 20u);
+    } else if (rank >= 10 && rank < 100) {
+        patch_w(kArenaRankDoubleTable + u32(rank / 10) * 4u + 2u, 17u, 16u);
+        patch_w(kArenaRankDoubleTable + u32(rank % 10) * 4u + 2u, 17u, 16u);
+    }
+
+    F_00257710(c);
+
+    for (int i = patched_count - 1; i >= 0; --i) {
+        mem.Write(patched_addrs[i], saved_vals[i], 1);
+    }
+}
+
 // ------------------------------------------------------------------ GIF DMA interceptors
 
 void RewriteAndCallGifDma(u32 guest_addr, u32 qwc, const DrawScope& scope, void (*orig)(lifted::Context&),
@@ -1872,6 +1918,7 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrHudGlyph4800, HudGlyph4800Override, "AC2 HUD: exact 1/256 ST divisor for glyph sprites");
     ps2host::Override(kAddrHudGlyph4A98, HudGlyph4A98Override, "AC2 HUD: exact 1/256 ST divisor for scaled HUD sprites");
     ps2host::Override(kAddrMenuHeaderText, MenuHeaderTextOverride, "AC2 menu: fix +1 texel UV bleed on header text");
+    ps2host::Override(kAddrArenaRankDraw, ArenaRankDrawOverride, "AC2 Arena: fix +1 texel UV bleed on rank digits");
 
     // GIF PATH3 and PATH2 hooks.
     ps2host::Override(kAddrGifSprSend, GifSprSendOverride, "AC2 widescreen HUD/2D GIF PATH3 rewrite");

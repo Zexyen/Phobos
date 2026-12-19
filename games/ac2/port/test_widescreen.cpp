@@ -52,6 +52,9 @@ constexpr u32 kAddrMenuWinBorder = 0x001B6580u;
 constexpr u32 kAddrMenuWinAlt = 0x001B6ED8u;
 constexpr u32 kAddrMenuStringDraw = 0x001B9EE8u;
 constexpr u32 kAddrMenuAcDraw = 0x001DFCB0u;
+constexpr u32 kAddrArenaRankDraw = 0x00257710u;
+constexpr u32 kArenaRankSingleTable = 0x00427CF8u;
+constexpr u32 kArenaRankDoubleTable = 0x00427D20u;
 constexpr u32 kMenuDmaStateAddr = 0x003F8650u;
 constexpr u32 kMenuWinTableAddr = 0x01D1DA00u;
 constexpr u32 kMenuTextCursorXAddr = 0x01D1DC30u;
@@ -330,6 +333,23 @@ STUB_FN(F_00114A98)
 STUB_FN(F_0019ECE0)
 STUB_FN(F_001A0008)
 STUB_FN(F_00232B90)
+
+u8 g_observed_arena_w0 = 0;
+u8 g_observed_arena_w1 = 0;
+
+void F_00257710(lifted::Context& c) {
+    const s32 rank = s32(u32(c.r[4]));
+    if (rank >= 0 && rank < 10) {
+        g_observed_arena_w0 = u8(g_mem.Read(kArenaRankSingleTable + u32(rank) * 4u + 2u, 1));
+        g_observed_arena_w1 = 0;
+    } else if (rank >= 10 && rank < 100) {
+        g_observed_arena_w0 = u8(g_mem.Read(kArenaRankDoubleTable + u32(rank / 10) * 4u + 2u, 1));
+        g_observed_arena_w1 = u8(g_mem.Read(kArenaRankDoubleTable + u32(rank % 10) * 4u + 2u, 1));
+    } else {
+        g_observed_arena_w0 = 0;
+        g_observed_arena_w1 = 0;
+    }
+}
 STUB_FN(F_00115CA8)
 STUB_FN(F_001160E0)
 STUB_FN(F_001164E0)
@@ -694,6 +714,68 @@ void TestEditColorMenuPanelsAndSwatchesStayLeft() {
     g_aspect = saved_aspect;
 }
 
+void TestArenaRankDigitsTrimPlusOneBleedWidth() {
+    // Populate AC2's original Arena rank {u, v, w, h} tables in guest RAM.
+    for (u32 i = 0; i < 10u; ++i) {
+        g_mem.Write(kArenaRankSingleTable + i * 4u + 2u, 21u, 1);
+        g_mem.Write(kArenaRankDoubleTable + i * 4u + 2u, 17u, 1);
+    }
+
+    // Single-digit ranks (0..9): w patched 21 -> 20 during F_00257710 and restored.
+    for (u32 rank = 0; rank < 10u; ++rank) {
+        lifted::Context c{};
+        c.r[4] = rank;
+        g_observed_arena_w0 = 0;
+        CallOverride(kAddrArenaRankDraw, c);
+        CheckEq(g_observed_arena_w0, 20, "single-digit Arena rank sees w=20 during draw");
+        CheckEq(int(g_mem.Read(kArenaRankSingleTable + rank * 4u + 2u, 1)), 21,
+                "single-digit Arena rank restores w=21 after draw");
+    }
+
+    // Double-digit rank with distinct digits (e.g. 43): both digits see w=16 and restore to 17.
+    {
+        lifted::Context c{};
+        c.r[4] = 43u;
+        g_observed_arena_w0 = g_observed_arena_w1 = 0;
+        CallOverride(kAddrArenaRankDraw, c);
+        CheckEq(g_observed_arena_w0, 16, "double-digit Arena rank tens digit sees w=16");
+        CheckEq(g_observed_arena_w1, 16, "double-digit Arena rank ones digit sees w=16");
+        CheckEq(int(g_mem.Read(kArenaRankDoubleTable + 4u * 4u + 2u, 1)), 17, "tens digit restores w=17");
+        CheckEq(int(g_mem.Read(kArenaRankDoubleTable + 3u * 4u + 2u, 1)), 17, "ones digit restores w=17");
+    }
+
+    // Double-digit rank with repeated digits (e.g. 33): patched once, sees w=16, restores to 17.
+    {
+        lifted::Context c{};
+        c.r[4] = 33u;
+        g_observed_arena_w0 = g_observed_arena_w1 = 0;
+        CallOverride(kAddrArenaRankDraw, c);
+        CheckEq(g_observed_arena_w0, 16, "repeated-digit Arena rank tens digit sees w=16");
+        CheckEq(g_observed_arena_w1, 16, "repeated-digit Arena rank ones digit sees w=16");
+        CheckEq(int(g_mem.Read(kArenaRankDoubleTable + 3u * 4u + 2u, 1)), 17, "repeated digit restores w=17");
+    }
+
+    // Unexpected width byte or out-of-range rank must be left untouched.
+    {
+        g_mem.Write(kArenaRankSingleTable + 5u * 4u + 2u, 19u, 1);
+        lifted::Context c{};
+        c.r[4] = 5u;
+        CallOverride(kAddrArenaRankDraw, c);
+        CheckEq(g_observed_arena_w0, 19, "unexpected w byte is not modified");
+        CheckEq(int(g_mem.Read(kArenaRankSingleTable + 5u * 4u + 2u, 1)), 19, "unexpected w byte stays 19");
+        g_mem.Write(kArenaRankSingleTable + 5u * 4u + 2u, 21u, 1);
+    }
+    {
+        lifted::Context c{};
+        c.r[4] = u64(-1);
+        CallOverride(kAddrArenaRankDraw, c);
+        c.r[4] = 100u;
+        CallOverride(kAddrArenaRankDraw, c);
+        CheckEq(int(g_mem.Read(kArenaRankSingleTable + 2u, 1)), 21, "out-of-range rank leaves single table intact");
+        CheckEq(int(g_mem.Read(kArenaRankDoubleTable + 2u, 1)), 17, "out-of-range rank leaves double table intact");
+    }
+}
+
 int main() {
     g_settings["menu_layout"] = "extended";
     g_settings["hud_layout"] = "corners";
@@ -703,6 +785,7 @@ int main() {
     TestFullFooterOpensAndClosesAsExtendBar();
     TestClosingLeftBodyPanelDoesNotCreateModalRect();
     TestEditColorMenuPanelsAndSwatchesStayLeft();
+    TestArenaRankDigitsTrimPlusOneBleedWidth();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_widescreen: %d failure(s)\n", g_failures);
