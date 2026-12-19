@@ -506,7 +506,9 @@ public:
                 }
             }
         }
-        return (mode & 8u) ? 0u : size;
+        // Sony's libsd transfers in 64-byte DMA blocks and returns the rounded
+        // byte count (0 for IO mode).
+        return (mode & 8u) ? 0u : ((size + 63u) & ~63u);
     }
 
     void SetCoreMainVolume(u32 core, u16 left, u16 right) {
