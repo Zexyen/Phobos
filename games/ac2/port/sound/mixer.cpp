@@ -506,9 +506,11 @@ public:
                 }
             }
         }
-        // Sony's libsd transfers in 64-byte DMA blocks and returns the rounded
-        // byte count (0 for IO mode).
-        return (mode & 8u) ? 0u : ((size + 63u) & ~63u);
+        // AC2 (PS2 SDK 1.6) libsd returns the unrounded transfer byte count
+        // (0 for IO mode). AC2's EE sound bank loader (0x00278EF8, 0x002791B4,
+        // 0x00279268, 0x002795A8) compares RPC 0x90's return value against the
+        // exact chunk size, which is 16-byte ADPCM aligned (not 64-byte).
+        return (mode & 8u) ? 0u : size;
     }
 
     void SetCoreMainVolume(u32 core, u16 left, u16 right) {
@@ -1810,7 +1812,11 @@ u32 UploadSampleData(u32 ch, u32 mode, u32 iop_address, u32 bank_address, u32 si
     if (UseNative()) {
         return M().UploadSampleData(mode, iop_address, bank_address, size);
     }
-    return ps2host::iop::SdVoiceTrans(ch, mode, iop_address, bank_address, size);
+    // Engine's SdVoiceTrans returns the SDK 2.1 64-byte-aligned DMA count;
+    // AC2 (PS2 SDK 1.6) expects the unrounded transfer byte count (0 for IO mode).
+    const u32 transferred = ps2host::iop::SdVoiceTrans(ch, mode, iop_address, bank_address, size);
+    if (mode & 8u) return transferred;
+    return transferred == ((size + 63u) & ~63u) ? size : transferred;
 }
 
 void ResetVoiceRouting() {

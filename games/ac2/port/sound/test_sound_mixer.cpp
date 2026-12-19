@@ -1090,6 +1090,31 @@ void TestSpatialHrtfAndSurround() {
     ps2host::iop::Free(iop_buf);
 }
 
+void TestVoiceTransUnalignedSizes() {
+    std::printf("[test] FSIOPSND VoiceTrans unaligned DMA sizes (SDK 1.6)\n");
+    HeldClock held;
+    ac2::sound::fs::Init();
+    const u32 iop_buf = ps2host::iop::Allocate(0x200);
+    std::memset(ac2::sound::Iop(iop_buf, 0x200), 0x5A, 0x200);
+    for (auto backend : {ac2::sound::mixer::Backend::Spu2, ac2::sound::mixer::Backend::Native}) {
+        CaptureSession s(backend);
+        using namespace ac2::sound::fs;
+        Check(ReplyWord(Rpc(0x10, MakeRpcWords({0}))) != 0xFFFFFFFFu, "vt: fs::Init");
+        // AC2's EE bank loader sends 16-byte-aligned (non-64-byte-aligned) sizes
+        // like 0x45CD0 and 0x20A20 via RPC 0x90 and requires exact `size` back.
+        for (u32 sz : {0x10u, 0x20u, 0x30u, 0x40u, 0x50u, 0x110u, 0x120u}) {
+            Check(ReplyWord(Rpc(0x90, MakeRpcWords({0, 0, 0, iop_buf, 0x5010, sz}))) == sz,
+                  "vt: RPC 0x90 DMA returns exact unrounded size");
+            Check(ReplyWord(Rpc(0x1000, MakeRpcWords({0, 0, iop_buf, 0x5010, sz}))) == 0,
+                  "vt: RPC 0x1000 sceHSyn_VoiceTrans succeeds for unrounded size");
+        }
+        // IO mode (bit 3 set) returns 0.
+        Check(ReplyWord(Rpc(0x90, MakeRpcWords({0, 0, 8, iop_buf, 0x5010, 0x10}))) == 0,
+              "vt: RPC 0x90 IO mode returns 0");
+    }
+    ps2host::iop::Free(iop_buf);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1099,6 +1124,7 @@ int main(int argc, char** argv) {
     }
 
     TestAdsSelfCheckBothBackends();
+    TestVoiceTransUnalignedSizes();
     TestVoiceAdpcmParity();
     TestEndToEndFsSynSeqParity(dump_dir);
     TestAdsStreamParity(dump_dir);
