@@ -789,10 +789,13 @@ void TransformPrimitiveBatch(const std::vector<VertexRef>& verts,
                     if (g_menu_frame_vif.InsideModal(cx_px, cy_px)) {
                         return Anchor::kCentre;
                     }
-                    if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= 194.0f) {
+                    if (g_menu_frame_vif.has_ac_3d && by0 >= 22.0f && by1 <= 199.0f) {
                         // Split-column Garage / Assembly / Color hangar screens.
-                        if (bx1 <= 312.0f) return Anchor::kLeft;
-                        if (bx0 >= 312.0f) return Anchor::kRight;
+                        // Edit Color's RGB slider panel and 5th swatch extend to
+                        // x=316 (with bottom-right corner glows to x=320, y=198),
+                        // still cleanly in the left half above y=200 footers.
+                        if (bx1 <= 320.0f) return Anchor::kLeft;
+                        if (bx0 >= 320.0f) return Anchor::kRight;
                         return Anchor::kCentre;
                     }
                     return Anchor::kCentre;
@@ -977,8 +980,8 @@ void RewriteGifStream(u32* words, u32 word_count, const AspectScale& scale, cons
                                     if (g_menu_frame_vif.menu_extended && g_menu_frame_vif.has_ac_3d && scale.sx < 1.0f) {
                                         const int scax0 = int(val & 0x7FFu);
                                         const int scax1 = int((val >> 16) & 0x7FFu);
-                                        if (scax1 <= 312) a = Anchor::kLeft;
-                                        else if (scax0 >= 312) a = Anchor::kRight;
+                                        if (scax1 <= 320) a = Anchor::kLeft;
+                                        else if (scax0 >= 320) a = Anchor::kRight;
                                     }
                                 }
                                 const u64 nv = TransformScissorReg(val, scale, a);
@@ -1685,9 +1688,11 @@ void RecordMenuWindowDraw(lifted::Context& c, void (*orig)(lifted::Context&)) {
         g_menu_frame_ee.modal_rects.push_back(MenuRect{full_x0, y0, full_x1, y1});
     } else {
         // Left or right body panel: anchors cleanly outward on 3D AC hangar screens.
+        // Edit Color's RGB panel (40..316) and 5th swatch (264..316) end at x=316,
+        // still within the left half of the 640px canvas.
         sp.kind = MenuSpanKind::kBodyBox;
-        if (full_x1 <= 312.0f) sp.body_anchor = Anchor::kLeft;
-        else if (full_x0 >= 312.0f) sp.body_anchor = Anchor::kRight;
+        if (full_x1 <= 320.0f) sp.body_anchor = Anchor::kLeft;
+        else if (full_x0 >= 320.0f) sp.body_anchor = Anchor::kRight;
         else sp.body_anchor = Anchor::kCentre;
     }
     g_menu_frame_ee.spans.push_back(sp);

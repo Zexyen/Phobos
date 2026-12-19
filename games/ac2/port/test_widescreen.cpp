@@ -11,6 +11,9 @@
  *     and keep left-aligned footer description text anchored kLeft.
  *   - Closing left body panels on 3D AC screens stay kLeft and do not inject a
  *     modal_rect when their closing animation stretches past x=360.
+ *   - Edit Color Menu left-column panels (RGB header/body 40..316, 5th swatch
+ *     264..316) and swatch bottom-right selection triangles/glows (up to x=320,
+ *     y=198) all stay kLeft together instead of splitting to kCentre.
  *
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
@@ -564,6 +567,133 @@ void TestClosingLeftBodyPanelDoesNotCreateModalRect() {
     CheckEq(SpriteX0(text_pkt), ExpectedX(28.0f, Anchor::kLeft), "left panel text stays kLeft during panel close");
 }
 
+void TestEditColorMenuPanelsAndSwatchesStayLeft() {
+    using ps2host::hud::Anchor;
+    const float saved_aspect = g_aspect;
+    g_aspect = 21.0f / 9.0f;
+    ResetMenuWinTable();
+
+    // Edit Color Menu (F_001D5008):
+    // - BASE COLOR header bar: full_x = 40..316, y448 = 276..292 (y224 = 138..146), caps = 16, 16.
+    WindowSpec rgb_header;
+    rgb_header.win_id = 0x1Bu;
+    rgb_header.struct_addr = 0x01900800u;
+    rgb_header.base_mid_x0 = 56.0f;
+    rgb_header.base_y0_448 = 276.0f;
+    rgb_header.base_mid_x1 = 300.0f;
+    rgb_header.base_y1_448 = 292.0f;
+    rgb_header.cur_mid_x0 = 56.0f;
+    rgb_header.cur_y0_448 = 276.0f;
+    rgb_header.cur_mid_x1 = 300.0f;
+    rgb_header.cur_y1_448 = 292.0f;
+    rgb_header.left_w = 16.0f;
+    rgb_header.right_w = 16.0f;
+    InstallWindow(0, rgb_header);
+
+    // - RGB slider body panel: full_x = 40..316, y448 = 292..348 (y224 = 146..174), caps = 32, 52.
+    WindowSpec rgb_body;
+    rgb_body.win_id = 0x1Cu;
+    rgb_body.struct_addr = 0x01900A00u;
+    rgb_body.base_mid_x0 = 72.0f;
+    rgb_body.base_y0_448 = 292.0f;
+    rgb_body.base_mid_x1 = 264.0f;
+    rgb_body.base_y1_448 = 348.0f;
+    rgb_body.cur_mid_x0 = 72.0f;
+    rgb_body.cur_y0_448 = 292.0f;
+    rgb_body.cur_mid_x1 = 264.0f;
+    rgb_body.cur_y1_448 = 348.0f;
+    rgb_body.left_w = 32.0f;
+    rgb_body.right_w = 52.0f;
+    InstallWindow(1, rgb_body);
+
+    // - 5th color swatch frame: full_x = 264..316, y448 = 352..392 (y224 = 176..196), caps = 16, 16.
+    WindowSpec swatch4;
+    swatch4.win_id = 0x21u;
+    swatch4.struct_addr = 0x01900C00u;
+    swatch4.base_mid_x0 = 280.0f;
+    swatch4.base_y0_448 = 352.0f;
+    swatch4.base_mid_x1 = 300.0f;
+    swatch4.base_y1_448 = 392.0f;
+    swatch4.cur_mid_x0 = 280.0f;
+    swatch4.cur_y0_448 = 352.0f;
+    swatch4.cur_mid_x1 = 300.0f;
+    swatch4.cur_y1_448 = 392.0f;
+    swatch4.left_w = 16.0f;
+    swatch4.right_w = 16.0f;
+    InstallWindow(2, swatch4);
+
+    // - Right-column body panel starting at x=320 must still anchor kRight.
+    WindowSpec right_panel;
+    right_panel.win_id = 0x30u;
+    right_panel.struct_addr = 0x01900E00u;
+    right_panel.base_mid_x0 = 336.0f;
+    right_panel.base_y0_448 = 112.0f;
+    right_panel.base_mid_x1 = 608.0f;
+    right_panel.base_y1_448 = 320.0f;
+    right_panel.cur_mid_x0 = 336.0f;
+    right_panel.cur_y0_448 = 112.0f;
+    right_panel.cur_mid_x1 = 608.0f;
+    right_panel.cur_y1_448 = 320.0f;
+    right_panel.left_w = 16.0f;
+    right_panel.right_w = 16.0f;
+    InstallWindow(3, right_panel);
+
+    BeginFrame();
+    DrawAc3D();
+    const u32 rgb_hdr_from = DrawWindow(kAddrMenuWin3Slice, 0x1Bu);
+    const u32 rgb_body_from = DrawWindow(kAddrMenuWin3Slice, 0x1Cu);
+    const u32 swatch4_from = DrawWindow(kAddrMenuWin3Slice, 0x21u);
+    const u32 right_from = DrawWindow(kAddrMenuWin3Slice, 0x30u);
+    const u32 rgb_num_from = DrawString(291.0f, 307.0f);  // e.g. "46" right-aligned at 307
+    KickVif();
+
+    auto hdr_pkt = MakeSpritePacket(40.0f, 138.0f, 316.0f, 146.0f);
+    g_path2_filter(hdr_pkt.data(), u32(hdr_pkt.size()), rgb_hdr_from);
+    CheckEq(SpriteX0(hdr_pkt), ExpectedX(40.0f, Anchor::kLeft), "Edit Color BASE COLOR header x0 -> kLeft");
+    CheckEq(SpriteX1(hdr_pkt), ExpectedX(316.0f, Anchor::kLeft), "Edit Color BASE COLOR header x1 -> kLeft");
+
+    auto body_pkt = MakeSpritePacket(40.0f, 146.0f, 316.0f, 174.0f);
+    g_path2_filter(body_pkt.data(), u32(body_pkt.size()), rgb_body_from);
+    CheckEq(SpriteX0(body_pkt), ExpectedX(40.0f, Anchor::kLeft), "Edit Color RGB body panel x0 -> kLeft");
+    CheckEq(SpriteX1(body_pkt), ExpectedX(316.0f, Anchor::kLeft), "Edit Color RGB body panel x1 -> kLeft");
+
+    auto sw4_pkt = MakeSpritePacket(264.0f, 176.0f, 316.0f, 196.0f);
+    g_path2_filter(sw4_pkt.data(), u32(sw4_pkt.size()), swatch4_from);
+    CheckEq(SpriteX0(sw4_pkt), ExpectedX(264.0f, Anchor::kLeft), "Edit Color 5th swatch box x0 -> kLeft");
+    CheckEq(SpriteX1(sw4_pkt), ExpectedX(316.0f, Anchor::kLeft), "Edit Color 5th swatch box x1 -> kLeft");
+
+    auto right_pkt = MakeSpritePacket(320.0f, 56.0f, 624.0f, 160.0f);
+    g_path2_filter(right_pkt.data(), u32(right_pkt.size()), right_from);
+    CheckEq(SpriteX0(right_pkt), ExpectedX(320.0f, Anchor::kRight), "Right body panel at x=320 stays kRight");
+
+    auto num_pkt = MakeSpritePacket(291.0f, 150.0f, 307.0f, 158.0f);
+    g_path2_filter(num_pkt.data(), u32(num_pkt.size()), rgb_num_from);
+    CheckEq(SpriteX0(num_pkt), ExpectedX(291.0f, Anchor::kLeft), "Edit Color RGB readout stays kLeft");
+
+    // Unspanned sprites (F_001D7690): swatch 0 & swatch 4 bottom-right corner
+    // selection triangles (y224 = 190..196) and outer glows (y224 = 188..198,
+    // swatch 4 glow reaches x = 320).
+    const u32 unspanned = 0x01700000u;
+    auto sw0_tri = MakeSpritePacket(80.0f, 190.0f, 92.0f, 196.0f);
+    g_path2_filter(sw0_tri.data(), u32(sw0_tri.size()), unspanned);
+    CheckEq(SpriteX0(sw0_tri), ExpectedX(80.0f, Anchor::kLeft), "Swatch 0 bottom-right triangle -> kLeft");
+
+    auto sw0_glow = MakeSpritePacket(76.0f, 188.0f, 96.0f, 198.0f);
+    g_path2_filter(sw0_glow.data(), u32(sw0_glow.size()), unspanned);
+    CheckEq(SpriteX0(sw0_glow), ExpectedX(76.0f, Anchor::kLeft), "Swatch 0 bottom-right triangle glow -> kLeft");
+
+    auto sw4_tri = MakeSpritePacket(304.0f, 190.0f, 316.0f, 196.0f);
+    g_path2_filter(sw4_tri.data(), u32(sw4_tri.size()), unspanned);
+    CheckEq(SpriteX0(sw4_tri), ExpectedX(304.0f, Anchor::kLeft), "Swatch 4 bottom-right triangle -> kLeft");
+
+    auto sw4_glow = MakeSpritePacket(300.0f, 188.0f, 320.0f, 198.0f);
+    g_path2_filter(sw4_glow.data(), u32(sw4_glow.size()), unspanned);
+    CheckEq(SpriteX0(sw4_glow), ExpectedX(300.0f, Anchor::kLeft), "Swatch 4 bottom-right triangle glow -> kLeft");
+    CheckEq(SpriteX1(sw4_glow), ExpectedX(320.0f, Anchor::kLeft), "Swatch 4 bottom-right triangle glow x1 -> kLeft");
+
+    g_aspect = saved_aspect;
+}
+
 int main() {
     g_settings["menu_layout"] = "extended";
     g_settings["hud_layout"] = "corners";
@@ -572,6 +702,7 @@ int main() {
     TestShopClosingSplitFooterDoesNotShiftCredits();
     TestFullFooterOpensAndClosesAsExtendBar();
     TestClosingLeftBodyPanelDoesNotCreateModalRect();
+    TestEditColorMenuPanelsAndSwatchesStayLeft();
 
     if (g_failures != 0) {
         std::fprintf(stderr, "test_widescreen: %d failure(s)\n", g_failures);
