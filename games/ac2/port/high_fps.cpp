@@ -118,6 +118,7 @@ constexpr u32 kGpSceneObjsPtr = 0xFFFFB2C0u;
 constexpr u32 kGpEnemyObjsPtr = 0xFFFFB2C8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
+constexpr u32 kGpMissionTimer = 0xFFFFB3A4u;  // frames left; HUD slot 7 (F_00117D80) decrements it per draw
 
 // Call sites inside F_00108338, F_00159080, and stage 30/31 weather hooks.
 constexpr u32 kRaMissionPadEdge = 0x001084E8u;
@@ -1445,8 +1446,8 @@ bool HighFpsOnHudRender(lifted::Context& c) {
     if (!g_skip_step) return false;
 
     // Render the HUD normally on non-step pictures, then restore HUD slot
-    // timers/state (0x003C2AA0) and the AC HUD flag bits (+0x10) so HUD
-    // animations and alerts stay at exact 60 Hz.
+    // timers/state (0x003C2AA0), the AC HUD flag bits (+0x10) and the mission
+    // countdown timer so HUD animations, alerts and the timer stay at 60 Hz.
     u8* slots = generated::RamPointer(kHudSlotsAddr, kHudSlotsBytes);
     std::array<u8, kHudSlotsBytes> saved_slots{};
     if (slots) std::memcpy(saved_slots.data(), slots, kHudSlotsBytes);
@@ -1456,11 +1457,13 @@ bool HighFpsOnHudRender(lifted::Context& c) {
     const u32 player = std::min(u32(mem.Read(gp + kGpActivePlayer, 4)), 1u);
     const u32 ac_flag_addr = kAcArrayBase + player * kAcStructStride + 0x10u;
     const u16 saved_ac_flag = u16(mem.Read(ac_flag_addr, 2));
+    const u32 saved_timer = u32(mem.Read(gp + kGpMissionTimer, 4));
 
     F_00115078(c);
 
     if (slots) std::memcpy(slots, saved_slots.data(), kHudSlotsBytes);
     mem.Write(ac_flag_addr, saved_ac_flag, 2);
+    mem.Write(gp + kGpMissionTimer, saved_timer, 4);
     return true;
 }
 
