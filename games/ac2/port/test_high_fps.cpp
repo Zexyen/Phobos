@@ -46,6 +46,7 @@ constexpr u32 kGpAcCount = 0xFFFFB2B4u;
 constexpr u32 kGpActivePlayer = 0xFFFFB2B8u;
 constexpr u32 kGpMapHeaderPtr = 0xFFFFB2F4u;
 constexpr u32 kGpParticleCount = 0xFFFFB354u;
+constexpr u32 kGpMissionTimer = 0xFFFFB3A4u;
 
 constexpr u32 kStageHookTableAddr = 0x003CA170u;
 constexpr u32 kAddrWeatherSprite = 0x0010C950u;
@@ -87,6 +88,7 @@ constexpr u32 kRaMissionVsync = 0x00108458u;
 constexpr u32 kRaMissionTerrainBuild = 0x00108494u;
 constexpr u32 kRaMissionSceneRender = 0x00108B04u;
 constexpr u32 kRaMissionMsgRender = 0x00108BA8u;
+constexpr u32 kRaMissionHudRender = 0x00108B6Cu;
 constexpr u32 kRaLockReticleProject = 0x00159118u;
 
 ps2host::Memory g_mem;
@@ -360,7 +362,12 @@ void F_0010E1B0(lifted::Context& c) {
     g_part_bone00_x_at_vif1_kick = ReadFloat(kAcPartBoneBase + 0x30u);
 }
 void F_001102F8(lifted::Context&) {}
-void F_00115078(lifted::Context&) {}
+// Like HUD slot 7 (F_00117D80): every draw decrements the mission countdown.
+int g_hud_render_calls = 0;
+void F_00115078(lifted::Context&) {
+    ++g_hud_render_calls;
+    g_mem.Write(kGpBase + kGpMissionTimer, g_mem.Read(kGpBase + kGpMissionTimer, 4) - 1u, 4);
+}
 void F_0012B5D0(lifted::Context&) {}
 void F_00159080(lifted::Context& c) {
     // Mirrors F_00159080 for slot 0: projects slot+0x30 through 0x002B5D80,
@@ -579,6 +586,24 @@ void TestSubtitleDispatchesThroughOverrides() {
           "state 3 passes current counter to MsgBoxDraw");
 
     // Leave mission to clean up state for the next test.
+    auto leave_ctx = MakeCtx(0x00101234u);
+    g_overrides.at(0x0010A8B8u)(leave_ctx);
+}
+
+void TestMissionTimerOnlyTicksOnSteps() {
+    SetupAcAndCamera(0.0f, 0.0f, 0.0f);
+    RunMissionFrame(true, 0, 0.5f, 0.0f, 0.0f, 0.0f);
+    Check(ac2::HighFpsShouldSkipStep(), "timer test: non-step frame");
+
+    g_mem.Write(kGpBase + kGpMissionTimer, 3600u, 4);
+    g_hud_render_calls = 0;
+    {
+        auto c = MakeCtx(kRaMissionHudRender);
+        g_overrides.at(0x00115078u)(c);
+    }
+    Check(g_hud_render_calls == 1, "non-step HUD render still draws");
+    Check(g_mem.Read(kGpBase + kGpMissionTimer, 4) == 3600u, "non-step HUD render does not tick mission timer");
+
     auto leave_ctx = MakeCtx(0x00101234u);
     g_overrides.at(0x0010A8B8u)(leave_ctx);
 }
@@ -1062,6 +1087,7 @@ int main() {
     ac2::RegisterHighFpsOverrides();
 
     TestSubtitleDispatchesThroughOverrides();
+    TestMissionTimerOnlyTicksOnSteps();
     TestAcAndPartBonesInterpolatedBeforeVif1Kick();
     TestBoosterFlameMatrixInterpolatedAndRestored();
     TestLockOnBoxAndReticleSmoothAtHighFps();
