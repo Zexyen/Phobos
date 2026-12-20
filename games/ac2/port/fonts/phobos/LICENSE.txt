@@ -1,8 +1,8 @@
 Phobos Type Font Package
 Copyright (c) 2026 Phobos Project
 
-Original clean-room TrueType font family (Phobos UI Regular, Phobos Display Bold,
-Phobos HUD Heavy) procedurally generated from original vector outlines via
-scripts/gen_phobos_fonts.py for upgrading Armored Core 2's in-game UI and HUD.
+Original clean-room TrueType font family (Phobos UI Regular, Phobos Wide Light,
+Phobos Display Bold, Phobos HUD Heavy) procedurally generated from original vector
+outlines via scripts/gen_phobos_fonts.py for upgrading Armored Core 2's in-game UI and HUD.
 
 Licensed under the MIT License (see LICENSE at repository root).

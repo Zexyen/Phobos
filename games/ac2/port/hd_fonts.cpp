@@ -2,7 +2,7 @@
  * Armored Core 2 (Phobos): Built-in HD UI & HUD Font Package ("Phobos Type").
  *
  * Uses our original clean-room TrueType font family (Phobos UI Regular,
- * Phobos Display Bold, Phobos HUD Heavy) embedded via phobos_fonts.inc and
+ * Phobos Wide Light, Phobos Display Bold, Phobos HUD Heavy) embedded via phobos_fonts.inc and
  * rasterized with stb_truetype into high-resolution RGBA8 texture overrides
  * (ps2host::texture_pack::SetOverride).
  */
@@ -70,7 +70,7 @@ int FontScaleForRes(int res_scale) {
     return std::max(2, res_scale);  // 2x at 1x/2x, 3x at 3x, 4x at 4x+
 }
 
-enum class PhobosFont : int { kUi = 0, kDisplay = 1, kHud = 2, kCount = 3 };
+enum class PhobosFont : int { kUi = 0, kDisplay = 1, kHud = 2, kWide = 3, kCount = 4 };
 
 struct FontPack {
     stbtt_fontinfo info[int(PhobosFont::kCount)]{};
@@ -82,6 +82,7 @@ struct FontPack {
             kFontPhobosUi,
             kFontPhobosDisplay,
             kFontPhobosHud,
+            kFontPhobosWide,
         };
         for (int i = 0; i < int(PhobosFont::kCount); ++i) {
             stbtt_InitFont(&info[i], blobs[i], stbtt_GetFontOffsetForIndex(blobs[i], 0));
@@ -201,225 +202,173 @@ struct AtlasCanvas {
 
 // ------------------------------------------------------------------ stb_truetype glyph rasterizers
 
-struct GlyphBmp {
-    int w = 0, h = 0, xoff = 0, yoff = 0;
-    std::vector<u8> alpha;
-};
+// Every Phobos face: UPM 1000, baseline 0, cap height 720 font units.
+constexpr float kCapU = 720.0f;
 
-GlyphBmp RasterizeGlyph(PhobosFont font, int codepoint, float scale_x, float scale_y) {
-    GlyphBmp out;
-    const stbtt_fontinfo& fi = Pack().Get(font);
-    const int gid = stbtt_FindGlyphIndex(&fi, codepoint);
-    if (gid == 0) return out;
-    int gw = 0, gh = 0, gx = 0, gy = 0;
-    unsigned char* bmp = stbtt_GetGlyphBitmap(&fi, scale_x, scale_y, gid, &gw, &gh, &gx, &gy);
-    if (bmp && gw > 0 && gh > 0) {
-        out.w = gw;
-        out.h = gh;
-        out.xoff = gx;
-        out.yoff = gy;
-        out.alpha.assign(bmp, bmp + std::size_t(gw) * gh);
-    }
-    if (bmp) stbtt_FreeBitmap(bmp, nullptr);
-    return out;
-}
-
-/* Fits a single glyph cleanly inside a target box [bx0..bx1, by0..by1] (in high-res
-   canvas coordinates), preserving baseline alignment when `use_metrics` is true, or
-   centering the exact ink bbox inside the target box when `use_metrics` is false. */
-void DrawGlyphInBox(AtlasCanvas& cv, PhobosFont font, int cp, float bx0, float by0, float bx1, float by1,
-                    float pad_x, float pad_y, bool lum_mode, u8 fr, u8 fg, u8 fb, u8 fa,
-                    bool keep_aspect = false, bool cap_baseline = false) {
-    const stbtt_fontinfo& fi = Pack().Get(font);
-    const int gid = stbtt_FindGlyphIndex(&fi, cp);
-    if (gid == 0) return;
-
-    int ix0 = 0, iy0 = 0, ix1 = 0, iy1 = 0;
-    stbtt_GetGlyphBox(&fi, gid, &ix0, &iy0, &ix1, &iy1);
-    const float gw_u = float(std::max(1, ix1 - ix0));
-    const float gh_u = float(std::max(1, iy1 - iy0));
-
-    const float avail_w = std::max(1.0f, (bx1 - bx0) - 2.0f * pad_x);
-    const float avail_h = std::max(1.0f, (by1 - by0) - 2.0f * pad_y);
-
-    // Our Phobos fonts all have capHeight = 720, baseline = 0, xHeight = 540, descender = -180.
-    constexpr float kCapH = 720.0f;
-    float sy = cap_baseline ? (avail_h / kCapH) : (avail_h / std::max(gh_u, kCapH * 0.85f));
-    float sx = avail_w / gw_u;
-
-    if (keep_aspect) {
-        const float s = std::min(sx, sy);
-        sx = s;
-        sy = s;
-    } else {
-        // Clamp horizontal stretch so narrow glyphs (I, 1, !, :, .) never bloat to fill the whole cell!
-        sx = std::min(sx, sy * 1.15f);
-        // Slightly widen wide glyphs up to avail_w, but never clip past box!
-        if (gw_u * sx > avail_w) sx = avail_w / gw_u;
-        if (gh_u * sy > avail_h && !cap_baseline) sy = avail_h / gh_u;
-    }
-
-    const GlyphBmp g = RasterizeGlyph(font, cp, sx, sy);
-    if (g.w <= 0 || g.h <= 0) return;
-
-    const float cx = (bx0 + bx1) * 0.5f;
-    const int draw_x = int(std::round(cx - float(g.w) * 0.5f));
-    int draw_y = 0;
-    if (cap_baseline) {
-        // Place baseline at by1 - pad_y (yoff is negative from baseline to top of bitmap).
-        const float baseline_y = by1 - pad_y;
-        draw_y = int(std::round(baseline_y)) + g.yoff;
-    } else {
-        const float cy = (by0 + by1) * 0.5f;
-        draw_y = int(std::round(cy - float(g.h) * 0.5f));
-    }
-
-    const int clip_x0 = int(std::floor(bx0));
-    const int clip_y0 = int(std::floor(by0));
-    const int clip_x1 = int(std::ceil(bx1));
-    const int clip_y1 = int(std::ceil(by1));
-
-    for (int row = 0; row < g.h; ++row) {
-        const int dy = draw_y + row;
-        if (dy < clip_y0 || dy >= clip_y1) continue;
-        for (int col = 0; col < g.w; ++col) {
-            const int dx = draw_x + col;
-            if (dx < clip_x0 || dx >= clip_x1) continue;
-            const u8 cov = g.alpha[std::size_t(row) * g.w + col];
-            if (cov == 0) continue;
-            if (lum_mode) {
-                cv.BlendLum(dx, dy, cov, fr, fa);
-            } else {
-                cv.BlendMask(dx, dy, cov, fr, fg, fb, fa);
-            }
+/* Rasterizes glyph `gid` at scale (sx, sy) with its font origin at canvas point (ox, baseline), using
+   stb_truetype's subpixel shift so edges land exactly where the vector outline puts them (no extra blur).
+   Calls plot(x, y, cov) for every covered pixel inside [cx0, cx1) x [cy0, cy1). */
+template <typename Plot>
+void BlitGlyph(const stbtt_fontinfo& fi, int gid, float sx, float sy, float ox, float baseline, int cx0, int cy0,
+               int cx1, int cy1, Plot&& plot) {
+    if (gid == 0 || sx <= 0.0f || sy <= 0.0f) return;
+    const float fx = std::floor(ox);
+    const float fy = std::floor(baseline);
+    const float shx = ox - fx;
+    const float shy = baseline - fy;
+    int bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+    stbtt_GetGlyphBitmapBoxSubpixel(&fi, gid, sx, sy, shx, shy, &bx0, &by0, &bx1, &by1);
+    const int w = bx1 - bx0;
+    const int h = by1 - by0;
+    if (w <= 0 || h <= 0) return;
+    std::vector<u8> bmp(std::size_t(w) * h, 0);
+    stbtt_MakeGlyphBitmapSubpixel(&fi, bmp.data(), w, h, w, sx, sy, shx, shy, gid);
+    const int x0 = int(fx) + bx0;
+    const int y0 = int(fy) + by0;
+    for (int r = 0; r < h; ++r) {
+        const int y = y0 + r;
+        if (y < cy0 || y >= cy1) continue;
+        for (int c = 0; c < w; ++c) {
+            const int x = x0 + c;
+            if (x < cx0 || x >= cx1) continue;
+            const u8 cov = bmp[std::size_t(r) * w + c];
+            if (cov != 0) plot(x, y, cov);
         }
     }
 }
 
-/* Draws a UTF-8 / ASCII string stretched/fitted precisely inside [bx0..bx1, by0..by1]
-   so it matches the original AC2 word banner's exact UV bounds and never clips. */
+// Horizontal ink extent of a glyph in font units; false for empty glyphs (space).
+bool GlyphInkX(const stbtt_fontinfo& fi, int gid, int* x0, int* x1) {
+    int ix0 = 0, iy0 = 0, ix1 = 0, iy1 = 0;
+    if (gid == 0 || !stbtt_GetGlyphBox(&fi, gid, &ix0, &iy0, &ix1, &iy1) || ix1 <= ix0) return false;
+    *x0 = ix0;
+    *x1 = ix1;
+    return true;
+}
+
+/* Draws one glyph of a fixed-cell font (menu 12x16 / 12x8 / 8x8, HUD digit & alphabet sheets).
+   The reference glyph `ref_cp` ('H' for letters, '0' for digits) has its ink stretched to exactly
+   [x0, x1]; cap height maps to [top, base] with the baseline on `base`. Every other glyph keeps its
+   width relative to the reference (only squeezed when wider than the cell) and its advance box is
+   centered on the cell, so the font's own outlines and sidebearings decide narrow letters (I, 1, !)
+   and where punctuation sits (_ - , : ' .). The reference glyph must have symmetric sidebearings. */
+void DrawGridGlyph(AtlasCanvas& cv, PhobosFont font, int cp, int ref_cp, float x0, float top, float x1, float base,
+                   bool lum_mode, u8 fr, u8 fg, u8 fb, u8 fa) {
+    const stbtt_fontinfo& fi = Pack().Get(font);
+    const int gid = stbtt_FindGlyphIndex(&fi, cp);
+    int gx0 = 0, gx1 = 0, rx0 = 0, rx1 = 0;
+    if (!GlyphInkX(fi, gid, &gx0, &gx1)) return;
+    if (!GlyphInkX(fi, stbtt_FindGlyphIndex(&fi, ref_cp), &rx0, &rx1)) {
+        rx0 = gx0;
+        rx1 = gx1;
+    }
+    const float box_w = x1 - x0;
+    const float sy = (base - top) / kCapU;
+    float sx = box_w / float(rx1 - rx0);
+    // Advance box centered on the cell (sidebearings place narrow glyphs and punctuation);
+    // a glyph wider than the cell is squeezed to it and its ink centered instead.
+    int adv = 0, lsb = 0;
+    stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+    float ox = (x0 + x1) * 0.5f - float(adv) * sx * 0.5f;
+    if (float(gx1 - gx0) * sx > box_w) {
+        sx = box_w / float(gx1 - gx0);
+        ox = x0 - float(gx0) * sx;
+    }
+    // The original pixel fonts never leave their cap box, so clip to it (keeps packed cells from bleeding).
+    const int cx0 = std::max(0, int(std::floor(x0)) - 1);
+    const int cx1 = std::min(cv.w, int(std::ceil(x1)) + 1);
+    const int cy0 = std::max(0, int(std::floor(top)));
+    const int cy1 = std::min(cv.h, int(std::ceil(base)));
+    BlitGlyph(fi, gid, sx, sy, ox, base, cx0, cy0, cx1, cy1,
+              [&](int x, int y, u8 cov) {
+                  if (lum_mode) cv.BlendLum(x, y, cov, fr, fa);
+                  else cv.BlendMask(x, y, cov, fr, fg, fb, fa);
+              });
+}
+
+/* Draws a string whose INK spans exactly [bx0..bx1] x [by0 (cap top) .. by1 (baseline)], matching the
+   original AC2 word sprite's ink box. Glyph gaps come from the font's sidebearings plus `tracking_em`
+   (in em, added after every character); `space_em` >= 0 overrides the space advance. If the natural string would need more than kMaxStretch
+   horizontal stretch it is centered instead. Beveled mode renders AC2's embossed main-menu titles. */
 void DrawStringFitted(AtlasCanvas& cv, PhobosFont font, const std::string& text, float bx0, float by0, float bx1,
                       float by1, float tracking_em, bool lum_mode, u8 fr, u8 fg, u8 fb, u8 fa,
-                      bool beveled = false) {
+                      bool beveled = false, float space_em = -1.0f) {
     if (text.empty()) return;
     const stbtt_fontinfo& fi = Pack().Get(font);
     const float target_w = std::max(1.0f, bx1 - bx0);
     const float target_h = std::max(1.0f, by1 - by0);
+    const float track_u = tracking_em * 1000.0f;
 
-    // Measure unscaled width in font units (UPM = 1000, capHeight = 720).
-    constexpr float kCapH = 720.0f;
-    float total_u = 0.0f;
-    std::vector<int> gids;
-    gids.reserve(text.size());
+    // Pen positions in font units + overall ink extent.
+    std::vector<int> gids(text.size());
+    std::vector<float> pen_u(text.size());
+    float pen = 0.0f;
+    float ink_l = 1e9f, ink_r = -1e9f;
     for (std::size_t i = 0; i < text.size(); ++i) {
-        const int cp = static_cast<unsigned char>(text[i]);
-        const int gid = stbtt_FindGlyphIndex(&fi, cp);
-        gids.push_back(gid);
+        const int gid = stbtt_FindGlyphIndex(&fi, static_cast<unsigned char>(text[i]));
+        gids[i] = gid;
+        pen_u[i] = pen;
+        int gx0 = 0, gx1 = 0;
+        if (GlyphInkX(fi, gid, &gx0, &gx1)) {
+            ink_l = std::min(ink_l, pen + float(gx0));
+            ink_r = std::max(ink_r, pen + float(gx1));
+        }
         int adv = 0, lsb = 0;
         stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
-        total_u += float(adv);
-        if (i + 1 < text.size()) total_u += tracking_em * 1000.0f;
+        if (text[i] == ' ' && space_em >= 0.0f) adv = int(std::lround(space_em * 1000.0f));
+        pen += float(adv) + track_u;
     }
-    if (total_u <= 1.0f) return;
+    if (ink_r <= ink_l) return;
 
-    const float sy = target_h / kCapH;
-    float sx = target_w / total_u;
-    // Don't excessively distort narrow strings; center horizontally if naturally narrower than box.
-    const float max_sx = sy * 1.42f;
-    if (sx > max_sx) sx = max_sx;
-
-    const float rendered_w = total_u * sx;
-    float pen_x = bx0 + (target_w - rendered_w) * 0.5f;
+    constexpr float kMaxStretch = 2.5f;
+    const float sy = target_h / kCapU;
+    float sx = target_w / (ink_r - ink_l);
+    if (sx > sy * kMaxStretch) sx = sy * kMaxStretch;
+    const float origin_x = bx0 + (target_w - (ink_r - ink_l) * sx) * 0.5f - ink_l * sx;
     const float baseline_y = by1;
+    const int cx0 = std::max(0, int(std::floor(bx0)) - 2);
+    const int cy0 = std::max(0, int(std::floor(by0)) - 2);
+    const int cx1 = std::min(cv.w, int(std::ceil(bx1)) + 2);
+    const int cy1 = std::min(cv.h, int(std::ceil(by1)) + 2);
 
     if (!beveled) {
-        for (std::size_t i = 0; i < gids.size(); ++i) {
-            const int gid = gids[i];
-            int adv = 0, lsb = 0;
-            stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
-            if (text[i] != ' ') {
-                int gw = 0, gh = 0, gx = 0, gy = 0;
-                unsigned char* bmp = stbtt_GetGlyphBitmap(&fi, sx, sy, gid, &gw, &gh, &gx, &gy);
-                if (bmp && gw > 0 && gh > 0) {
-                    const int dx0 = int(std::round(pen_x)) + gx;
-                    const int dy0 = int(std::round(baseline_y)) + gy;
-                    for (int r = 0; r < gh; ++r) {
-                        const int dy = dy0 + r;
-                        if (dy < int(by0) - 2 || dy > int(by1) + 2) continue;
-                        for (int c = 0; c < gw; ++c) {
-                            const int dx = dx0 + c;
-                            if (dx < int(bx0) - 2 || dx > int(bx1) + 2) continue;
-                            const u8 cov = bmp[std::size_t(r) * gw + c];
-                            if (cov == 0) continue;
-                            if (lum_mode) cv.BlendLum(dx, dy, cov, fr, fa);
-                            else cv.BlendMask(dx, dy, cov, fr, fg, fb, fa);
-                        }
-                    }
-                }
-                if (bmp) stbtt_FreeBitmap(bmp, nullptr);
-            }
-            pen_x += (float(adv) + tracking_em * 1000.0f) * sx;
+        for (std::size_t i = 0; i < text.size(); ++i) {
+            BlitGlyph(fi, gids[i], sx, sy, origin_x + pen_u[i] * sx, baseline_y, cx0, cy0, cx1, cy1,
+                      [&](int x, int y, u8 cov) {
+                          if (lum_mode) cv.BlendLum(x, y, cov, fr, fa);
+                          else cv.BlendMask(x, y, cov, fr, fg, fb, fa);
+                      });
         }
         return;
     }
 
-    // Metallic 3D-beveled title mode (matches AC2's GARAGE / ARENA / SHOP / SYSTEM / MAIL / MISSION / VS MODE):
-    // Rasterize alpha mask of whole banner, then shade top-left edge highlight (208), face (128), bottom-right shadow (80).
-    const int mw = std::max(1, int(std::ceil(target_w)) + 8);
-    const int mh = std::max(1, int(std::ceil(target_h)) + 8);
+    // Embossed title mode (GARAGE / ARENA / SHOP / SYSTEM / MAIL / MISSION / VS MODE). Original: 1 px
+    // highlight (208) on top/left edges, face 128, 1 px shadow (80) on bottom/right edges; an edge pixel
+    // that is both top/left and bottom/right (1 px tips) stays face-colored.
+    const int mw = cx1 - cx0;
+    const int mh = cy1 - cy0;
     std::vector<u8> mask(std::size_t(mw) * mh, 0);
-    const int ox = int(std::floor(bx0)) - 4;
-    const int oy = int(std::floor(by0)) - 4;
-
-    for (std::size_t i = 0; i < gids.size(); ++i) {
-        const int gid = gids[i];
-        int adv = 0, lsb = 0;
-        stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
-        if (text[i] != ' ') {
-            int gw = 0, gh = 0, gx = 0, gy = 0;
-            unsigned char* bmp = stbtt_GetGlyphBitmap(&fi, sx, sy, gid, &gw, &gh, &gx, &gy);
-            if (bmp && gw > 0 && gh > 0) {
-                const int dx0 = int(std::round(pen_x)) + gx - ox;
-                const int dy0 = int(std::round(baseline_y)) + gy - oy;
-                for (int r = 0; r < gh; ++r) {
-                    const int my = dy0 + r;
-                    if (my < 0 || my >= mh) continue;
-                    for (int c = 0; c < gw; ++c) {
-                        const int mx = dx0 + c;
-                        if (mx < 0 || mx >= mw) continue;
-                        u8& dst = mask[std::size_t(my) * mw + mx];
-                        dst = std::max(dst, bmp[std::size_t(r) * gw + c]);
-                    }
-                }
-            }
-            if (bmp) stbtt_FreeBitmap(bmp, nullptr);
-        }
-        pen_x += (float(adv) + tracking_em * 1000.0f) * sx;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        BlitGlyph(fi, gids[i], sx, sy, origin_x + pen_u[i] * sx, baseline_y, cx0, cy0, cx1, cy1,
+                  [&](int x, int y, u8 cov) {
+                      u8& dst = mask[std::size_t(y - cy0) * mw + (x - cx0)];
+                      dst = std::max(dst, cov);
+                  });
     }
-
-    const int bev = std::max(1, int(std::lround(target_h / 20.0f)));
+    const int bev = std::max(1, int(std::lround(target_h / 16.0f)));  // titles are 16 px tall: 1 original px
     auto sample = [&](int x, int y) -> u8 {
         if (x < 0 || y < 0 || x >= mw || y >= mh) return 0;
         return mask[std::size_t(y) * mw + x];
     };
     for (int y = 0; y < mh; ++y) {
-        const int dy = oy + y;
-        if (dy < int(by0) - 1 || dy > int(by1) + 1) continue;
         for (int x = 0; x < mw; ++x) {
-            const int dx = ox + x;
-            if (dx < int(bx0) - 1 || dx > int(bx1) + 1) continue;
             const u8 cov = sample(x, y);
-            if (cov < 16) continue;
-            const u8 up = sample(x, y - bev);
-            const u8 lf = sample(x - bev, y);
-            const u8 dn = sample(x, y + bev);
-            const u8 rt = sample(x + bev, y);
-            float lum = 140.0f;
-            if (up < 128 || lf < 128) lum = 220.0f;
-            else if (dn < 128 || rt < 128) lum = 72.0f;
+            if (cov == 0) continue;
+            const bool hi = sample(x, y - bev) < 128 || sample(x - bev, y) < 128;
+            const bool sh = sample(x, y + bev) < 128 || sample(x + bev, y) < 128;
+            const u8 l = (hi && !sh) ? 208 : ((sh && !hi) ? 80 : 128);
             const u8 a = u8((u32(cov) * 0x80u + 127u) / 255u);
-            const u8 l = u8(std::clamp(int(std::lround(lum)), 0, 255));
-            cv.Set(dx, dy, PackRgba(l, l, l, a));
+            cv.Set(cx0 + x, cy0 + y, PackRgba(l, l, l, a));
         }
     }
 }
@@ -501,25 +450,20 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildMenuAtlasFromGs(u64 tex
          0, 0, 0, 0x25CB, 0x00D7, 0x25B3, 0x25A1, 'C', 'r'},
     };
 
+    // Original ink: 11x13 px at the cell's top-left (x+0..11, y+0..13). 'H' spans the full 11 px.
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 21; ++col) {
             const int cp = kLargeGrid[row][col];
             if (cp == 0) continue;
             const float x0 = float(col * 12 * S);
             const float y0 = float(row * 16 * S);
-            const float x1 = float((col + 1) * 12 * S);
-            const float y1 = float((row * 16 + 13) * S);
-            const bool is_lower = (cp == 'k' || cp == 'r');
-            const bool is_punct = (cp == ':' || cp == '\'' || cp == '_' || cp == '-' || cp == '+');
-            const PhobosFont font = is_lower ? PhobosFont::kDisplay : PhobosFont::kHud;
-            const float pad_x = (cp == 'I' || cp == '!') ? float(3.1f * S) : float(0.65f * S);
-            DrawGlyphInBox(cv, font, cp, x0, y0, x1, y1, pad_x, float(0.55f * S), true, 128, 128, 128, 0x80,
-                           false, is_punct || is_lower);
+            DrawGridGlyph(cv, PhobosFont::kHud, cp, 'H', x0, y0, x0 + 11.0f * S, y0 + 13.0f * S, true, 128, 128, 128,
+                          0x80);
         }
     }
 
-    // 2. Compact Menu Header Font (y=48..72, 21 cols x 3 rows of 12x8 cells, ink in y+0..y+7)
-    //    Uses Phobos HUD Heavy (900) for authentic bold condensed-wide headers (MESSAGE, PILOT NAME, SELECT, EXIT).
+    // 2. Compact Menu Header Font (y=48..72, 21 cols x 3 rows of 12x8 cells): the 12x16 design squashed
+    //    to 11x8 px ink (3 px stems, 2 px bars), filling the whole cell height.
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 21; ++col) {
             if (row == 2 && col >= 12) continue;
@@ -527,40 +471,36 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildMenuAtlasFromGs(u64 tex
             if (cp == 0) continue;
             const float x0 = float(col * 12 * S);
             const float y0 = float((48 + row * 8) * S);
-            const float x1 = float((col + 1) * 12 * S);
-            const float y1 = float((48 + row * 8 + 7) * S);
-            const bool is_lower = (cp == 'k' || cp == 'r');
-            const bool is_punct = (cp == ':' || cp == '\'' || cp == '_' || cp == '-' || cp == '+');
-            const PhobosFont font = is_lower ? PhobosFont::kDisplay : PhobosFont::kHud;
-            const float pad_x = (cp == 'I' || cp == '!') ? float(3.1f * S) : float(0.55f * S);
-            DrawGlyphInBox(cv, font, cp, x0, y0, x1, y1, pad_x, float(0.30f * S), true, 128, 128, 128, 0x80,
-                           false, is_punct || is_lower);
+            DrawGridGlyph(cv, PhobosFont::kHud, cp, 'H', x0, y0, x0 + 11.0f * S, y0 + 8.0f * S, true, 128, 128, 128,
+                          0x80);
         }
     }
 
-    // 3. Big Metallic Beveled Main Menu Titles (x=96..256, y=72..184) + flat END (x=96..132, y=188..200)
+    // 3. Big Metallic Beveled Main Menu Titles (x=96..256, y=72..184) + flat END (x=96..132, y=188..200).
+    //    Boxes are the original ink boxes: 16 px tall titles on a 24 px pitch (22 px letters, 2 px gaps),
+    //    word space ~6 px (space_em 0.11).
     struct TitleSpec {
         const char* text;
         float x0, y0, x1, y1;
         bool beveled;
-        PhobosFont font;
     };
     const TitleSpec titles[] = {
-        {"GARAGE", 97.0f, 72.5f, 238.0f, 87.0f, true, PhobosFont::kHud},
-        {"ARENA", 97.0f, 88.5f, 214.0f, 103.0f, true, PhobosFont::kHud},
-        {"SHOP", 97.0f, 104.5f, 190.0f, 119.0f, true, PhobosFont::kHud},
-        {"SYSTEM", 97.0f, 120.5f, 238.0f, 135.0f, true, PhobosFont::kHud},
-        {"MAIL", 97.0f, 136.5f, 174.0f, 151.0f, true, PhobosFont::kHud},
-        {"MISSION", 97.0f, 152.5f, 230.0f, 167.0f, true, PhobosFont::kHud},
-        {"VS MODE", 97.0f, 168.5f, 242.0f, 183.0f, true, PhobosFont::kHud},
-        {"END", 96.5f, 188.5f, 131.0f, 199.5f, false, PhobosFont::kHud},
+        {"GARAGE", 97.0f, 72.0f, 239.0f, 88.0f, true},
+        {"ARENA", 97.0f, 88.0f, 215.0f, 104.0f, true},
+        {"SHOP", 97.0f, 104.0f, 191.0f, 120.0f, true},
+        {"SYSTEM", 97.0f, 120.0f, 239.0f, 136.0f, true},
+        {"MAIL", 97.0f, 136.0f, 175.0f, 152.0f, true},
+        {"MISSION", 97.0f, 152.0f, 231.0f, 168.0f, true},
+        {"VS MODE", 97.0f, 168.0f, 243.0f, 184.0f, true},
+        {"END", 96.0f, 188.0f, 132.0f, 200.0f, false},
     };
     for (const TitleSpec& t : titles) {
-        DrawStringFitted(cv, t.font, t.text, t.x0 * S, t.y0 * S, t.x1 * S, t.y1 * S, 0.04f, !t.beveled,
-                         128, 128, 128, 0x80, t.beveled);
+        DrawStringFitted(cv, PhobosFont::kHud, t.text, t.x0 * S, t.y0 * S, t.x1 * S, t.y1 * S, 0.0f, !t.beveled,
+                         128, 128, 128, 0x80, t.beveled, 0.11f);
     }
 
-    // 4. Small Menu Font (x=0..96, y=160..200, 12 cols x 4 rows of 8x8 cells + ' " on row 4)
+    // 4. Small Menu Font (x=0..96, y=160..200, 12 cols x 4 rows of 8x8 cells + ' " on row 4):
+    //    the 6x7 px caption design (Phobos Display), ink at x+1..7, y+0..7.
     static const int kSmallGrid[5][12] = {
         {'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'},
         {'M', 'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X'},
@@ -572,14 +512,10 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildMenuAtlasFromGs(u64 tex
         for (int col = 0; col < 12; ++col) {
             const int cp = kSmallGrid[row][col];
             if (cp == 0) continue;
-            const float x0 = float(col * 8 * S);
+            const float x0 = float((col * 8 + 1) * S);
             const float y0 = float((160 + row * 8) * S);
-            const float x1 = float((col + 1) * 8 * S);
-            const float y1 = float((160 + row * 8 + 7) * S);
-            const bool is_punct = (cp == '.' || cp == ',' || cp == '\'' || cp == '"' || cp == '_' || cp == '-');
-            const float pad_x = (cp == 'I' || cp == '!' || cp == '.' || cp == ',') ? float(1.6f * S) : float(0.30f * S);
-            DrawGlyphInBox(cv, PhobosFont::kHud, cp, x0, y0, x1, y1, pad_x, float(0.30f * S), true, 128, 128, 128,
-                           0x80, false, is_punct);
+            DrawGridGlyph(cv, PhobosFont::kDisplay, cp, 'H', x0, y0, x0 + 6.0f * S, y0 + 7.0f * S, true, 128, 128,
+                          128, 0x80);
         }
     }
 
@@ -592,92 +528,86 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildHudSheet1(u64 tex0, con
     constexpr u8 kHudFg = 160;
     constexpr u8 kHudA = 0x80;
 
+    // Digit cells below are filled edge to edge by the original ink ('0' spans the whole cell width).
+    auto fg = [&](PhobosFont f, int cp, int ref, float x0, float y0, float x1, float y1) {
+        DrawGridGlyph(cv, f, cp, ref, x0 * S, y0 * S, x1 * S, y1 * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+    };
+    auto str = [&](PhobosFont f, const char* t, float x0, float y0, float x1, float y1, float track) {
+        DrawStringFitted(cv, f, t, x0 * S, y0 * S, x1 * S, y1 * S, track, false, kHudFg, kHudFg, kHudFg, kHudA);
+    };
+
     // 1. Medium HUD digits 0-9 (26x20 each: 0-4 at y=128..148, 5-9 at y=148..168)
     cv.FillRect(0, 128 * S, 130 * S, 168 * S, 0u);
     for (int d = 0; d < 10; ++d) {
-        const int col = d % 5;
-        const int row = d / 5;
-        const float x0 = float(col * 26 * S);
-        const float y0 = float((128 + row * 20) * S);
-        const float pad_x = (d == 1) ? float(7.5f * S) : float(1.2f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, y0, x0 + 26.0f * S, y0 + 20.0f * S, pad_x, 1.0f * S,
-                       false, kHudFg, kHudFg, kHudFg, kHudA);
+        const float x0 = float((d % 5) * 26);
+        const float y0 = float(128 + (d / 5) * 20);
+        fg(PhobosFont::kHud, '0' + d, '0', x0, y0, x0 + 26.0f, y0 + 20.0f);
     }
 
     // 2. Giant AP digits 0-9 (36x28 each: 0-3 at y=168..196, 4-9 at y=196..224)
     cv.FillRect(0, 168 * S, 144 * S, 196 * S, 0u);
     cv.FillRect(0, 196 * S, 216 * S, 224 * S, 0u);
     for (int d = 0; d < 10; ++d) {
-        const int col = (d < 4) ? d : (d - 4);
-        const int row = (d < 4) ? 0 : 1;
-        const float x0 = float(col * 36 * S);
-        const float y0 = float((168 + row * 28) * S);
-        const float pad_x = (d == 1) ? float(10.5f * S) : float(1.4f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, y0, x0 + 36.0f * S, y0 + 28.0f * S, pad_x, 1.2f * S,
-                       false, kHudFg, kHudFg, kHudFg, kHudA);
+        const float x0 = float(((d < 4) ? d : (d - 4)) * 36);
+        const float y0 = float((d < 4) ? 168 : 196);
+        fg(PhobosFont::kHud, '0' + d, '0', x0, y0, x0 + 36.0f, y0 + 28.0f);
     }
 
-    // 3. Small HUD digits row 1 (y=224..237, 12x13 digits 0-9 at x=0..120)
+    // 3. Small HUD digits row 1 (y=224..237, 11x13 ink in 12-px cells at x=0..120)
     cv.FillRect(0, 224 * S, 120 * S, 237 * S, 0u);
     cv.FillRect(155 * S, 227 * S, 256 * S, 236 * S, 0u);
     cv.FillRect(0, 237 * S, 256 * S, 256 * S, 0u);
     for (int d = 0; d < 10; ++d) {
-        const float x0 = float(d * 12 * S);
-        const float pad_x = (d == 1) ? float(3.4f * S) : float(0.75f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, 224.0f * S, x0 + 12.0f * S, 237.0f * S, pad_x,
-                       0.65f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+        const float x0 = float(d * 12);
+        fg(PhobosFont::kHud, '0' + d, '0', x0, 224.0f, x0 + 11.0f, 237.0f);
     }
-    // Labels right of row 1 (keep x=120..155 compass/degree glyphs upscaled from VRAM; replace PLAYER & Km/h. with exact / bounds!)
-    DrawStringFitted(cv, PhobosFont::kHud, "PLAYER", 156.5f * S, 228.0f * S, 204.5f * S, 235.0f * S, 0.04f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kHud, 'K', 220.5f * S, 227.8f * S, 227.5f * S, 235.2f * S, 0.4f * S, 0.35f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kDisplay, 'm', 228.5f * S, 229.2f * S, 235.2f * S, 235.2f * S, 0.3f * S, 0.25f * S, false, kHudFg, kHudFg, kHudFg, kHudA, false, true);
-    DrawGlyphInBox(cv, PhobosFont::kHud, '/', 236.5f * S, 227.8f * S, 243.5f * S, 235.2f * S, 0.6f * S, 0.35f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kDisplay, 'h', 244.5f * S, 227.8f * S, 251.5f * S, 235.2f * S, 0.4f * S, 0.35f * S, false, kHudFg, kHudFg, kHudFg, kHudA, false, true);
-    DrawGlyphInBox(cv, PhobosFont::kHud, '.', 252.5f * S, 231.8f * S, 255.8f * S, 235.2f * S, 0.3f * S, 0.25f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+    // Labels right of row 1 (keep x=120..155 compass/degree glyphs upscaled from VRAM): 6x7 caption font.
+    str(PhobosFont::kDisplay, "PLAYER", 157.0f, 228.0f, 203.0f, 235.0f, 0.146f);
+    fg(PhobosFont::kDisplay, 'K', 'H', 221.0f, 228.0f, 227.0f, 235.0f);
+    fg(PhobosFont::kDisplay, 'm', 'H', 229.0f, 228.0f, 235.0f, 235.0f);
+    fg(PhobosFont::kDisplay, '/', 'H', 236.0f, 228.0f, 243.0f, 235.0f);
+    fg(PhobosFont::kDisplay, 'h', 'H', 245.0f, 228.0f, 251.0f, 235.0f);
+    fg(PhobosFont::kDisplay, '.', 'H', 252.0f, 228.0f, 256.0f, 235.0f);
 
-    // 4. Small HUD digits row 2 (y=238..246, 12x8 digits 0-9 at x=0..120 — primary weapon ammo 180/180!)
+    // 4. Small HUD digits row 2 (y=238..246, 11x8 ink in 12-px cells — primary weapon ammo 180/180!)
     for (int d = 0; d < 10; ++d) {
-        const float x0 = float(d * 12 * S);
-        const float pad_x = (d == 1) ? float(3.4f * S) : float(0.75f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, 238.0f * S, x0 + 12.0f * S, 246.0f * S, pad_x,
-                       0.45f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+        const float x0 = float(d * 12);
+        fg(PhobosFont::kHud, '0' + d, '0', x0, 238.0f, x0 + 11.0f, 246.0f);
     }
-    DrawStringFitted(cv, PhobosFont::kHud, "ENEMY", 120.5f * S, 238.0f * S, 180.5f * S, 245.5f * S, 0.04f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "AP", 183.0f * S, 238.0f * S, 208.0f * S, 245.5f * S, 0.04f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kHud, 'F', 208.5f * S, 238.0f * S, 219.5f * S, 245.5f * S, 0.8f * S, 0.45f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kHud, '/', 220.5f * S, 238.0f * S, 231.5f * S, 245.5f * S, 1.2f * S, 0.45f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawGlyphInBox(cv, PhobosFont::kHud, '%', 232.0f * S, 238.0f * S, 244.0f * S, 245.5f * S, 0.8f * S, 0.45f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kHud, "ENEMY", 120.0f, 238.0f, 179.0f, 246.0f, 0.0f);
+    str(PhobosFont::kHud, "AP", 184.0f, 238.0f, 207.0f, 246.0f, 0.0f);
+    fg(PhobosFont::kHud, 'F', 'H', 208.0f, 238.0f, 219.0f, 246.0f);
+    fg(PhobosFont::kHud, '/', 'H', 220.0f, 238.0f, 231.0f, 246.0f);
+    fg(PhobosFont::kHud, '%', 'H', 232.0f, 238.0f, 244.0f, 246.0f);
     cv.FillRect(246 * S, 240 * S, 255 * S, 243 * S, PackRgba(kHudFg, kHudFg, kHudFg, kHudA));
 
-    // 5. Tiny HUD digits row 3 (y=248..255, 8x7 digits 0-9 at x=0..80 — secondary ammo 24/24 & mission time)
+    // 5. Tiny HUD digits row 3 (y=248..255, 6x7 ink in 8-px cells — secondary ammo 24/24 & mission time)
     for (int d = 0; d < 10; ++d) {
-        const float x0 = float(d * 8 * S);
-        const float pad_x = (d == 1) ? float(2.2f * S) : float(0.55f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, 248.0f * S, x0 + 8.0f * S, 255.0f * S, pad_x,
-                       0.35f * S, false, kHudFg, kHudFg, kHudFg, kHudA);
+        const float x0 = float(d * 8 + 1);
+        fg(PhobosFont::kDisplay, '0' + d, '0', x0, 248.0f, x0 + 6.0f, 255.0f);
     }
-    DrawStringFitted(cv, PhobosFont::kHud, "MISSION TIME", 80.5f * S, 248.0f * S, 159.5f * S, 255.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "ENEMY", 160.5f * S, 248.0f * S, 197.5f * S, 255.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "SELF", 198.5f * S, 248.0f * S, 223.5f * S, 255.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "CH", 224.5f * S, 248.0f * S, 239.5f * S, 255.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kDisplay, "MISSION TIME", 81.0f, 248.0f, 159.0f, 255.0f, 0.146f);
+    str(PhobosFont::kDisplay, "ENEMY", 153.0f, 248.0f, 191.0f, 255.0f, 0.146f);  // shares its E with TIME
+    str(PhobosFont::kDisplay, "SELF", 193.0f, 248.0f, 223.0f, 255.0f, 0.146f);
+    str(PhobosFont::kDisplay, "CH", 225.0f, 248.0f, 239.0f, 255.0f, 0.146f);
     cv.FillRect(250 * S, 250 * S, 255 * S, 254 * S, PackRgba(kHudFg, kHudFg, kHudFg, kHudA));
 
     // 6. Weapon slot knockout bars (x=148..224, y=148..196): dark text cut out of (160,160,160,0x80) fill
     const u32 slot_bg = PackRgba(kHudFg, kHudFg, kHudFg, kHudA);
+    // Labels are 7 px knockouts in the caption design; text boxes are the original ink boxes.
     const char* slot_labels[4] = {"ARM UNIT R", "BACK UNIT L", "BACK UNIT R", "INSIDE"};
+    const float slot_text_x1[4] = {212.0f, 216.0f, 216.0f, 188.0f};
     for (int i = 0; i < 4; ++i) {
-        const float y0 = float((148 + i * 12) * S);
-        const float y1 = float((160 + i * 12) * S);
+        const int y0 = 148 + i * 12;
         const float x1 = (i == 3) ? 216.0f * S : 224.0f * S;
-        cv.FillRect(148 * S, int(y0), int(x1), int(y1), slot_bg);
-        const float text_x1 = (i == 3) ? 190.0f * S : 220.0f * S;
-        DrawStringFitted(cv, PhobosFont::kHud, slot_labels[i], 150.0f * S, y0 + 2.0f * S, text_x1, y1 - 2.0f * S,
-                         0.03f, false, 0, 0, 0, 0x80);
+        cv.FillRect(148 * S, y0 * S, int(x1), (y0 + 12) * S, slot_bg);
+        DrawStringFitted(cv, PhobosFont::kDisplay, slot_labels[i], 150.0f * S, float((y0 + 3) * S), slot_text_x1[i] * S,
+                         float((y0 + 10) * S), 0.10f, false, 0, 0, 0, 0x80);
     }
 
-    // 7. "ME" label on left (x=0..24, y=112..126)
+    // 7. "ME" label on left (x=0..24, y=112..126), knocked out of the bar.
     cv.FillRect(0, 112 * S, 24 * S, 126 * S, PackRgba(kHudFg, kHudFg, kHudFg, kHudA));
-    DrawStringFitted(cv, PhobosFont::kDisplay, "ME", 1.5f * S, 114.0f * S, 22.5f * S, 124.0f * S, 0.03f, false, 0, 0, 0, 0x80);
+    DrawStringFitted(cv, PhobosFont::kHud, "ME", 2.0f * S, 115.0f * S, 22.0f * S, 125.0f * S, 0.0f, false, 0, 0, 0, 0x80);
 
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }
@@ -688,55 +618,54 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildHudSheet4(u64 tex0, con
     constexpr u8 kHudFg = 160;
     constexpr u8 kHudA = 0x80;
 
+    // All boxes below are the original ink boxes (cap top .. baseline).
+    auto str = [&](PhobosFont f, const char* t, float x0, float y0, float x1, float y1, float track) {
+        DrawStringFitted(cv, f, t, x0 * S, y0 * S, x1 * S, y1 * S, track, false, kHudFg, kHudFg, kHudFg, kHudA);
+    };
+    auto knock = [&](PhobosFont f, const char* t, float x0, float y0, float x1, float y1, float track) {
+        DrawStringFitted(cv, f, t, x0 * S, y0 * S, x1 * S, y1 * S, track, false, 0, 0, 0, 0);
+    };
+
     // 1. PAUSE (0..188, 0..28)
     cv.FillRect(0, 0, 188 * S, 28 * S, 0u);
-    DrawStringFitted(cv, PhobosFont::kHud, "PAUSE", 1.0f * S, 1.0f * S, 187.0f * S, 27.0f * S, 0.03f, false, kHudFg,
-                     kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kHud, "PAUSE", 0.0f, 0.0f, 188.0f, 28.0f, 0.0f);
 
     // 2. PUSH SELECT TO (0..139) + QUIT MISSION (144..255) on y=28..36 (drawn as two separate sprites!)
     cv.FillRect(0, 28 * S, 256 * S, 36 * S, 0u);
-    DrawStringFitted(cv, PhobosFont::kHud, "PUSH SELECT TO", 0.5f * S, 28.4f * S, 138.5f * S,
-                     35.6f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "QUIT MISSION", 144.5f * S, 28.4f * S, 254.5f * S,
-                     35.6f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kHud, "PUSH SELECT TO", 0.0f, 28.0f, 139.0f, 36.0f, 0.0f);
+    str(PhobosFont::kHud, "QUIT MISSION", 144.0f, 28.0f, 255.0f, 36.0f, 0.0f);
 
-    // 3. QUIT VERSUS (0..116, 36..44) & REPLAY (0..80, 44..52)
+    // 3. QUIT VERSUS (0..116, 36..44) & REPLAY (0..80, 44..52): same 11x8 heavy design as above.
     cv.FillRect(0, 36 * S, 116 * S, 52 * S, 0u);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "QUIT VERSUS", 1.0f * S, 36.5f * S, 114.0f * S, 43.5f * S, 0.02f,
-                     false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "REPLAY", 1.0f * S, 44.5f * S, 70.0f * S, 51.5f * S, 0.03f, false,
-                     kHudFg, kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kHud, "QUIT VERSUS", 0.0f, 36.0f, 115.0f, 44.0f, 0.0f);
+    str(PhobosFont::kHud, "REPLAY", 0.0f, 44.0f, 71.0f, 52.0f, 0.0f);
 
     // 4. YES (117..186, 36..52) & NO (187..235, 36..52)
     cv.FillRect(116 * S, 36 * S, 236 * S, 52 * S, 0u);
-    DrawStringFitted(cv, PhobosFont::kHud, "YES", 117.0f * S, 36.5f * S, 186.0f * S, 51.5f * S, 0.03f, false, kHudFg,
-                     kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "NO", 187.5f * S, 36.5f * S, 234.5f * S, 51.5f * S, 0.03f, false, kHudFg,
-                     kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kHud, "YES", 117.0f, 36.0f, 187.0f, 52.0f, 0.0f);
+    str(PhobosFont::kHud, "NO", 189.0f, 36.0f, 235.0f, 52.0f, 0.0f);
 
     // 5. MESSAGE knockout label inside chamfered bar (112..228, 172..188)
     cv.FillRect(118 * S, 175 * S, 206 * S, 185 * S, PackRgba(kHudFg, kHudFg, kHudFg, kHudA));
-    DrawStringFitted(cv, PhobosFont::kHud, "MESSAGE", 119.5f * S, 176.2f * S, 203.0f * S, 184.0f * S, 0.05f, false,
-                     0, 0, 0, 0);
+    knock(PhobosFont::kHud, "MESSAGE", 120.0f, 176.0f, 203.0f, 184.0f, 0.0f);
 
     // 6. OPERATING knockout label inside box (108..216, 196..212)
     cv.FillRect(111 * S, 199 * S, 213 * S, 209 * S, PackRgba(kHudFg, kHudFg, kHudFg, kHudA));
-    DrawStringFitted(cv, PhobosFont::kHud, "OPERATING", 112.5f * S, 200.0f * S, 211.5f * S, 208.5f * S, 0.04f,
-                     false, 0, 0, 0, 0);
+    knock(PhobosFont::kHud, "OPERATING", 112.0f, 200.0f, 211.0f, 208.0f, 0.0f);
 
-    // 7. Bottom camera / telemetry strings (y=212..256)
+    // 7. Bottom camera / telemetry strings (y=212..256): 6x7 px caption design, 2 px gaps.
     cv.FillRect(0, 212 * S, 256 * S, 220 * S, 0u);
     cv.FillRect(0, 220 * S, 204 * S, 228 * S, 0u);
     cv.FillRect(0, 228 * S, 184 * S, 236 * S, 0u);
     cv.FillRect(0, 236 * S, 140 * S, 256 * S, 0u);
 
-    DrawStringFitted(cv, PhobosFont::kDisplay, "CAMERA COORDINATES", 1.0f * S, 212.5f * S, 134.0f * S, 218.5f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "CAMERA ANGLE", 136.0f * S, 212.5f * S, 224.0f * S, 218.5f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "XYZ", 226.0f * S, 212.5f * S, 250.0f * S, 218.5f * S, 0.04f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "ZOOM FACTOR", 1.0f * S, 220.5f * S, 86.0f * S, 226.5f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "PRESENT LOCATION", 88.0f * S, 220.5f * S, 202.0f * S, 226.5f * S, 0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kDisplay, "OUTER TEMPERATURE", 1.0f * S, 228.5f * S, 183.0f * S, 235.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "AREMP", 1.0f * S, 236.5f * S, 138.0f * S, 255.0f * S, 0.03f, false, kHudFg, kHudFg, kHudFg, kHudA);
+    str(PhobosFont::kDisplay, "CAMERA COORDINATES", 1.0f, 212.0f, 135.0f, 219.0f, 0.146f);
+    str(PhobosFont::kDisplay, "CAMERA ANGLE", 137.0f, 212.0f, 227.0f, 219.0f, 0.146f);
+    str(PhobosFont::kDisplay, "XYZ", 229.0f, 212.0f, 251.0f, 219.0f, 0.146f);
+    str(PhobosFont::kDisplay, "ZOOM FACTOR", 1.0f, 220.0f, 83.0f, 227.0f, 0.146f);
+    str(PhobosFont::kDisplay, "PRESENT LOCATION", 85.0f, 220.0f, 203.0f, 227.0f, 0.146f);
+    str(PhobosFont::kHud, "OUTER TEMPERATURE", 0.0f, 228.0f, 184.0f, 236.0f, 0.0f);
+    str(PhobosFont::kHud, "AREMP", 1.0f, 236.0f, 139.0f, 256.0f, 0.0f);
 
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }
@@ -773,82 +702,115 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildHudSheet2(AtlasCanvas c
     cv.FillRect(124 * S, 44 * S, 256 * S, 76 * S, 0u);
     for (int row = 0; row < 3; ++row) {
         for (int col = 0; col < 11; ++col) {
-            const int cp = kHudAlpha[row][col];
             const float x0 = float((124 + col * 12) * S);
             const float y0 = float((44 + row * 8) * S);
-            const float pad_x = (cp == 'I' || cp == '!') ? float(3.2f * S) : float(0.70f * S);
-            DrawGlyphInBox(cv, PhobosFont::kHud, cp, x0, y0, x0 + 12.0f * S, y0 + 8.0f * S, pad_x, 0.55f * S,
-                           false, kHudFg, kHudFg, kHudFg, kHudA);
+            DrawGridGlyph(cv, PhobosFont::kHud, kHudAlpha[row][col], 'H', x0, y0, x0 + 11.0f * S, y0 + 8.0f * S,
+                          false, kHudFg, kHudFg, kHudFg, kHudA);
         }
     }
-    DrawStringFitted(cv, PhobosFont::kHud, "REMNANTS of ENEMIES", 141.0f * S, 68.5f * S, 255.0f * S, 74.5f * S,
-                     0.02f, false, kHudFg, kHudFg, kHudFg, kHudA);
+    DrawStringFitted(cv, PhobosFont::kDisplay, "REMNANTS of ENEMIES", 141.0f * S, 68.0f * S, 256.0f * S, 75.0f * S,
+                     0.0f, false, kHudFg, kHudFg, kHudFg, kHudA);
 
-    // 2. Ammo digits 0-9 + ∞ (x=0..140, y=128..138)
+    // 2. Ammo digits 0-9 + ∞ (x=0..140, y=128..138): 10x8 px ink at x+1, y+1.
     cv.FillRect(0, 128 * S, 140 * S, 140 * S, 0u);
     for (int d = 0; d < 10; ++d) {
-        const float x0 = float(d * 12 * S);
-        const float pad_x = (d == 1) ? float(3.4f * S) : float(0.75f * S);
-        DrawGlyphInBox(cv, PhobosFont::kHud, '0' + d, x0, 128.0f * S, x0 + 12.0f * S, 137.8f * S, pad_x, 0.55f * S,
-                       false, kHudHi, kHudHi, kHudHi, kHudA);
+        const float x0 = float((d * 12 + 1) * S);
+        DrawGridGlyph(cv, PhobosFont::kHud, '0' + d, '0', x0, 129.0f * S, x0 + 10.0f * S, 137.0f * S, false, kHudHi,
+                      kHudHi, kHudHi, kHudA);
     }
-    DrawGlyphInBox(cv, PhobosFont::kHud, 0x221E, 120.0f * S, 128.0f * S, 140.0f * S, 137.8f * S, 0.8f * S, 0.55f * S,
-                   false, kHudHi, kHudHi, kHudHi, kHudA);
+    DrawGridGlyph(cv, PhobosFont::kHud, 0x221E, 0x221E, 121.0f * S, 129.0f * S, 139.0f * S, 137.0f * S, false, kHudHi,
+                  kHudHi, kHudHi, kHudA);
 
-    // Helper for AC2 flanked HUD warning strips (gray wing bars + dark text center + bright text)
-    auto draw_warning_strip = [&](int sx0, int sx1, int y0, int bx0, int bx1, const char* label) {
+    // Helper for AC2 flanked HUD warning strips (gray wing bars + dark text center + bright text).
+    // [tx0, tx1] x [y0+1, y0+9] is the original text ink box.
+    auto draw_warning_strip = [&](int sx0, int sx1, int y0, int bx0, int bx1, int tx0, int tx1, const char* label) {
         const int y1 = y0 + 10;
         cv.FillRect(sx0 * S, y0 * S, sx1 * S, y1 * S, PackRgba(0, 0, 0, kHudA));
         cv.FillRect(sx0 * S, (y0 + 1) * S, (bx0 - 2) * S, (y1 - 1) * S, PackRgba(kHudBar, kHudBar, kHudBar, kHudA));
         cv.FillRect((bx1 + 2) * S, (y0 + 1) * S, sx1 * S, (y1 - 1) * S, PackRgba(kHudBar, kHudBar, kHudBar, kHudA));
-        DrawStringFitted(cv, PhobosFont::kHud, label, float(bx0 * S), float((y0 + 1) * S), float(bx1 * S),
-                         float((y1 - 1) * S), 0.03f, false, kHudHi, kHudHi, kHudHi, kHudA);
+        DrawStringFitted(cv, PhobosFont::kHud, label, float(tx0 * S), float((y0 + 1) * S), float(tx1 * S),
+                         float((y1 - 1) * S), 0.0f, false, kHudHi, kHudHi, kHudHi, kHudA);
     };
 
     // 3. Right warning strips (x=144..255, y=80..140)
-    draw_warning_strip(144, 255, 80, 185, 213, "HIT");
-    draw_warning_strip(144, 255, 90, 164, 234, "DAMAGE");
-    draw_warning_strip(144, 255, 100, 156, 242, "CHARGING");
-    draw_warning_strip(144, 255, 110, 150, 249, "ARMOR LOW");
-    draw_warning_strip(144, 255, 120, 158, 240, "DESTROY");
-    draw_warning_strip(144, 255, 130, 171, 229, "GUARD");
+    draw_warning_strip(144, 255, 80, 185, 213, 186, 213, "HIT");
+    draw_warning_strip(144, 255, 90, 164, 234, 164, 235, "DAMAGE");
+    draw_warning_strip(144, 255, 100, 156, 242, 156, 243, "CHARGING");
+    draw_warning_strip(144, 255, 110, 150, 249, 150, 250, "ARMOR LOW");
+    draw_warning_strip(144, 255, 120, 158, 240, 158, 241, "DESTROY");
+    draw_warning_strip(144, 255, 130, 171, 229, 171, 230, "GUARD");
 
     // 4. Left warning strips (x=0..167, y=144..254)
-    draw_warning_strip(0, 167, 144, 16, 151, "SYSTEM ERROR");
-    draw_warning_strip(0, 167, 154, 37, 131, "OPTIMIZING");
-    draw_warning_strip(0, 167, 164, 22, 145, "RADAR ERROR");
-    draw_warning_strip(0, 167, 174, 34, 133, "FCS ERROR");
-    draw_warning_strip(0, 167, 184, 23, 145, "DANGER HEAT");
-    draw_warning_strip(0, 167, 194, 20, 147, "OUT PUT DOWN");
-    draw_warning_strip(0, 167, 204, 7, 160, "LIMITER RELEASE");
-    draw_warning_strip(0, 167, 214, 46, 121, "OB DOWN");
-    draw_warning_strip(0, 167, 224, 26, 141, "DRIVE ERROR");
-    draw_warning_strip(0, 167, 234, 22, 145, "ENERGY DOWN");
-    draw_warning_strip(0, 167, 244, 22, 145, "NONE LOCKED");
+    draw_warning_strip(0, 167, 144, 16, 151, 16, 152, "SYSTEM ERROR");
+    draw_warning_strip(0, 167, 154, 37, 131, 37, 132, "OPTIMIZING");
+    draw_warning_strip(0, 167, 164, 22, 145, 22, 146, "RADAR ERROR");
+    draw_warning_strip(0, 167, 174, 34, 133, 34, 134, "FCS ERROR");
+    draw_warning_strip(0, 167, 184, 23, 145, 23, 146, "DANGER HEAT");
+    draw_warning_strip(0, 167, 194, 20, 147, 20, 148, "OUT PUT DOWN");
+    draw_warning_strip(0, 167, 204, 7, 160, 7, 161, "LIMITER RELEASE");
+    draw_warning_strip(0, 167, 214, 46, 121, 46, 122, "OB DOWN");
+    draw_warning_strip(0, 167, 224, 26, 141, 26, 142, "DRIVE ERROR");
+    draw_warning_strip(0, 167, 234, 22, 145, 22, 146, "ENERGY DOWN");
+    draw_warning_strip(0, 167, 244, 22, 145, 22, 146, "NONE LOCKED");
 
     // 5. Right status indicators (EXTENSION OPERATING, LEAVING AREA, LOCKED, OVER BOOST)
+    // Text boxes are the original ink boxes: 6x8 px glyphs with 2 px bars (heavy design, 1 px gaps).
     cv.FillRect(169 * S, 144 * S, 229 * S, 163 * S, 0u);
-    DrawStringFitted(cv, PhobosFont::kHud, "EXTENSION", 170.0f * S, 145.0f * S, 228.0f * S, 153.0f * S, 0.02f, false, kHudHi, kHudHi, kHudHi, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "OPERATING", 170.0f * S, 154.5f * S, 228.0f * S, 162.5f * S, 0.02f, false, kHudHi, kHudHi, kHudHi, kHudA);
+    auto hi = [&](const char* t, float x0, float y0, float x1, float y1) {
+        DrawStringFitted(cv, PhobosFont::kHud, t, x0 * S, y0 * S, x1 * S, y1 * S, 0.06f, false, kHudHi, kHudHi, kHudHi,
+                         kHudA);
+    };
+    auto knock = [&](const char* t, float x0, float y0, float x1, float y1) {
+        DrawStringFitted(cv, PhobosFont::kHud, t, x0 * S, y0 * S, x1 * S, y1 * S, 0.06f, false, 0, 0, 0, kHudA);
+    };
+    hi("EXTENSION", 169.0f, 145.0f, 230.0f, 153.0f);
+    hi("OPERATING", 170.0f, 155.0f, 229.0f, 163.0f);
 
     // LEAVING AREA (knockout on bright card)
     cv.FillRect(171 * S, 178 * S, 215 * S, 197 * S, PackRgba(kHudHi, kHudHi, kHudHi, kHudA));
-    DrawStringFitted(cv, PhobosFont::kHud, "LEAVING", 173.0f * S, 179.5f * S, 213.0f * S, 186.5f * S, 0.02f, false, 0, 0, 0, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "AREA", 178.0f * S, 188.5f * S, 208.0f * S, 195.5f * S, 0.03f, false, 0, 0, 0, kHudA);
+    knock("LEAVING", 171.0f, 179.0f, 214.0f, 186.0f);
+    knock("AREA", 179.0f, 188.0f, 206.0f, 195.0f);
 
     // LOCKED (knockout on bright card)
     cv.FillRect(171 * S, 201 * S, 215 * S, 211 * S, PackRgba(kHudHi, kHudHi, kHudHi, kHudA));
-    DrawStringFitted(cv, PhobosFont::kHud, "LOCKED", 173.0f * S, 202.5f * S, 213.0f * S, 209.5f * S, 0.02f, false, 0, 0, 0, kHudA);
+    knock("LOCKED", 172.0f, 203.0f, 213.0f, 210.0f);
 
-    // OVER BOOST (knockout on bright framed card)
-    cv.FillRect(172 * S, 220 * S, 213 * S, 241 * S, PackRgba(kHudHi, kHudHi, kHudHi, kHudA));
-    DrawStringFitted(cv, PhobosFont::kHud, "OVER", 176.0f * S, 221.5f * S, 209.0f * S, 229.5f * S, 0.03f, false, 0, 0, 0, kHudA);
-    DrawStringFitted(cv, PhobosFont::kHud, "BOOST", 173.5f * S, 231.5f * S, 211.5f * S, 239.5f * S, 0.02f, false, 0, 0, 0, kHudA);
+    // OVER BOOST: bright text on the clear interior of the (VRAM-preserved) bright frame.
+    cv.FillRect(171 * S, 219 * S, 213 * S, 238 * S, 0u);
+    hi("OVER", 177.0f, 220.0f, 208.0f, 228.0f);
+    hi("BOOST", 173.0f, 230.0f, 212.0f, 238.0f);
 
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }
 
 // ------------------------------------------------------------------ System E & F: Dynamic Glyphs (Sx: 64..128px)
+
+/* Body-font placement shared by the dynamic menu glyphs and the mission dialogue font (Phobos UI).
+   Cap height maps to cap_px with the baseline on `baseline`; glyphs keep the font's own widths
+   (times x_stretch), are squeezed only beyond max_ink_w, and their advance box is centered on center_x.
+   Coverage goes through a mild tone curve (cov^kInkGamma) that matches the original's AA weight
+   without widening the 4K edge. */
+constexpr float kInkGamma = 0.78f;
+
+void DrawBodyGlyph(AtlasCanvas& cv, PhobosFont font, int cp, float cap_px, float baseline, float x_stretch,
+                   float center_x, float max_ink_w, int cx0, int cy0, int cx1, int cy1) {
+    const stbtt_fontinfo& fi = Pack().Get(font);
+    const int gid = stbtt_FindGlyphIndex(&fi, cp);
+    int gx0 = 0, gx1 = 0;
+    if (!GlyphInkX(fi, gid, &gx0, &gx1)) return;
+    const float sy = cap_px / kCapU;
+    float sx = sy * x_stretch;
+    if (float(gx1 - gx0) * sx > max_ink_w) sx = max_ink_w / float(gx1 - gx0);
+    // The advance box is centered on the cell, so sidebearings decide where the ink sits
+    // (symmetric for letters; punctuation like . , ' ` may sit left or right like the original).
+    int adv = 0, lsb = 0;
+    stbtt_GetGlyphHMetrics(&fi, gid, &adv, &lsb);
+    const float ox = center_x - float(adv) * sx * 0.5f;
+    BlitGlyph(fi, gid, sx, sy, ox, baseline, cx0, cy0, cx1, cy1, [&](int x, int y, u8 cov) {
+        const u8 v = u8(std::clamp(int(std::lround(std::pow(float(cov) / 255.0f, kInkGamma) * 255.0f)), 0, 255));
+        cv.Set(x, y, PackRgba(v, v, v, 0x80));
+    });
+}
 
 /* Rasterizes a single dynamic menu glyph (F_00234630 / F_002487C8) into an Sx RGBA8
    tile representing the 32x32 PSMT4 scratch slot (TBP=0x2D40).
@@ -856,47 +818,20 @@ std::shared_ptr<const ps2host::texture_pack::Image> BuildHudSheet2(AtlasCanvas c
    subtractive drop-shadow pass ALPHA=0x42 and additive foreground pass ALPHA=0x48). */
 std::shared_ptr<const ps2host::texture_pack::Image> RenderMenuDynGlyph(int cp, bool full_width, int S) {
     AtlasCanvas cv(32 * S, 32 * S, PackRgba(0, 0, 0, 0x80));
+    if (stbtt_FindGlyphIndex(&Pack().Get(PhobosFont::kUi), cp) == 0) return nullptr;
 
-    const stbtt_fontinfo& fi = Pack().Get(PhobosFont::kUi);
-    const int gid = stbtt_FindGlyphIndex(&fi, cp);
-    if (gid == 0) return nullptr;
-
-    // Exact measured AC2 metrics:
-    // Half-width (12x24): cap top y=3, baseline y=18 (cap_h = 15px -> 120px at 8x), x in 1..11 (10px -> 80px)
-    // Full-width (24x24): cap top y=2.5, baseline y=19 (cap_h = 16.5px -> 132px at 8x), x in 3..21 (18px -> 144px)
-    constexpr float kCapH = 720.0f;
-    const float cell_w = float((full_width ? 24 : 12) * S);
-    const float max_ink_w = float((full_width ? 19.0f : 9.8f) * S);
-    const float cap_px = float((full_width ? 16.5f : 15.0f) * S);
-    const float baseline_y = float((full_width ? 19.0f : 18.0f) * S);
-
-    int ix0 = 0, iy0 = 0, ix1 = 0, iy1 = 0;
-    stbtt_GetGlyphBox(&fi, gid, &ix0, &iy0, &ix1, &iy1);
-    const float gw_u = float(std::max(1, ix1 - ix0));
-
-    const float sy = cap_px / kCapH;
-    float sx = sy;
-    if (gw_u * sx > max_ink_w) sx = max_ink_w / gw_u;
-
-    const GlyphBmp g = RasterizeGlyph(PhobosFont::kUi, cp, sx, sy);
-    if (g.w > 0 && g.h > 0) {
-        const int draw_x = int(std::round((cell_w - float(g.w)) * 0.5f));
-        const int draw_y = int(std::round(baseline_y)) + g.yoff;
-        const int clip_x1 = int(cell_w);
-        const int clip_y1 = 24 * S;
-        for (int r = 0; r < g.h; ++r) {
-            const int dy = draw_y + r;
-            if (dy < 0 || dy >= clip_y1) continue;
-            for (int c = 0; c < g.w; ++c) {
-                const int dx = draw_x + c;
-                if (dx < 0 || dx >= clip_x1) continue;
-                const u8 cov = g.alpha[std::size_t(r) * g.w + c];
-                if (cov > 0) {
-                    const u8 v = u8(std::clamp(int(std::lround(std::pow(float(cov) / 255.0f, 0.78f) * 255.0f)), 0, 255));
-                    cv.Set(dx, dy, PackRgba(v, v, v, 0x80));
-                }
-            }
-        }
+    // Measured AC2 metrics (ink coverage, original pixels):
+    // Half-width 12x24 cell: cap top y=3.47, baseline y=18.13 (cap 14.66), ink centered on x=5.95, <= 10.8 wide.
+    // Full-width 24x24 cell: cap top y=3.0, baseline y=19.4 (cap 16.4), ~1.62x wider letterforms
+    //   than the half-width design, ink centered on x=11.5, <= 21.5 wide.
+    if (full_width) {
+        // Full-width Latin lowercase is drawn ~14% taller than the caps (x-height 13.7 px, ascender 19 px).
+        const float lc = (cp >= 'a' && cp <= 'z') ? 1.14f : 1.0f;
+        DrawBodyGlyph(cv, PhobosFont::kWide, cp, 16.4f * lc * S, 19.4f * S, 1.58f / lc, 12.0f * S, 21.5f * S, 0, 0,
+                      24 * S, 24 * S);
+    } else {
+        DrawBodyGlyph(cv, PhobosFont::kUi, cp, 14.66f * S, 18.13f * S, 1.0f, 5.95f * S, 10.8f * S, 0, 0, 12 * S,
+                      24 * S);
     }
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }
@@ -906,50 +841,15 @@ std::shared_ptr<const ps2host::texture_pack::Image> RenderMenuDynGlyph(int cp, b
    Matches CLUT 7ff06e49ed18af66: alpha=0 where cov==0, (cov, cov, cov, 0x80) where cov>0. */
 std::shared_ptr<const ps2host::texture_pack::Image> RenderMsgPairGlyphs(int cp0, int cp1, int S) {
     AtlasCanvas cv(32 * S, 32 * S, 0u);
-
-    const stbtt_fontinfo& fi = Pack().Get(PhobosFont::kUi);
-    constexpr float kCapH = 720.0f;
-    // Exact measured AC2 mission dialogue metrics (10x20 cell):
-    // cap top y=2, baseline y=14.5 (cap_h = 12.5px -> 100px at 8x), ink width <= 8.2px -> 65.6px
-    const float cell_w = float(10 * S);
-    const float max_ink_w = float(8.4f * S);
-    const float cap_px = float(12.5f * S);
-    const float baseline_y = float(14.5f * S);
-
+    // Measured AC2 mission dialogue metrics (10x20 cell): cap top y=2.0, baseline y=15.13 (cap 13.1),
+    // same design as the body font but lowercase ~12% narrower; ink centered on x=5.15, <= 9.4 wide.
     const int cps[2] = {cp0, cp1};
     for (int slot = 0; slot < 2; ++slot) {
         const int cp = cps[slot];
         if (cp < 0x21 || cp > 0x7E) continue;
-        const int gid = stbtt_FindGlyphIndex(&fi, cp);
-        if (gid == 0) continue;
-        int ix0 = 0, iy0 = 0, ix1 = 0, iy1 = 0;
-        stbtt_GetGlyphBox(&fi, gid, &ix0, &iy0, &ix1, &iy1);
-        const float gw_u = float(std::max(1, ix1 - ix0));
-
-        const float sy = cap_px / kCapH;
-        float sx = sy;
-        if (gw_u * sx > max_ink_w) sx = max_ink_w / gw_u;
-
-        const GlyphBmp g = RasterizeGlyph(PhobosFont::kUi, cp, sx, sy);
-        if (g.w <= 0 || g.h <= 0) continue;
-
-        const int slot_x0 = slot * 10 * S;
-        const int slot_x1 = (slot + 1) * 10 * S;
-        const int draw_x = slot_x0 + int(std::round((cell_w - float(g.w)) * 0.5f));
-        const int draw_y = int(std::round(baseline_y)) + g.yoff;
-        for (int r = 0; r < g.h; ++r) {
-            const int dy = draw_y + r;
-            if (dy < 0 || dy >= 20 * S) continue;
-            for (int c = 0; c < g.w; ++c) {
-                const int dx = draw_x + c;
-                if (dx < slot_x0 || dx >= slot_x1) continue;
-                const u8 cov = g.alpha[std::size_t(r) * g.w + c];
-                if (cov > 0) {
-                    const u8 v = u8(std::clamp(int(std::lround(std::pow(float(cov) / 255.0f, 0.78f) * 255.0f)), 0, 255));
-                    cv.Set(dx, dy, PackRgba(v, v, v, 0x80));
-                }
-            }
-        }
+        const float stretch = (cp >= 'a' && cp <= 'z') ? 0.88f : 1.0f;
+        DrawBodyGlyph(cv, PhobosFont::kUi, cp, 13.1f * S, 15.13f * S, stretch, (slot * 10 + 5.15f) * S, 9.4f * S,
+                      slot * 10 * S, 0, (slot + 1) * 10 * S, 20 * S);
     }
     return ps2host::texture_pack::MakeImage(std::move(cv.px), u32(cv.w), u32(cv.h));
 }

@@ -2,7 +2,7 @@
  * Armored Core 2 (Phobos): Built-in HD UI & HUD Font Package ("Phobos Type").
  *
  * Uses our original clean-room TrueType font family (Phobos UI Regular,
- * Phobos Display Bold, Phobos HUD Heavy) closely mimicking AC2's original
+ * Phobos Wide Light, Phobos Display Bold, Phobos HUD Heavy) closely mimicking AC2's original
  * mecha-industrial typography to replace AC2's low-resolution PS2 font atlases
  * and per-glyph dynamic text caches at runtime via ps2host::texture_pack.
  *
