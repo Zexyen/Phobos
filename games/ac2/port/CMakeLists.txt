@@ -71,6 +71,7 @@ add_custom_command(
             ${AC2_PHOBOS_FONTS_DIR}/phobos-ui.ttf
             ${AC2_PHOBOS_FONTS_DIR}/phobos-display.ttf
             ${AC2_PHOBOS_FONTS_DIR}/phobos-hud.ttf
+            ${AC2_PHOBOS_FONTS_DIR}/phobos-wide.ttf
             ${AC2_ART_ICON}
             ${AC2_ART_PATCH}
     COMMENT "Generating AC2 Affogato launcher, settings panel, and Phobos font assets")

@@ -163,6 +163,7 @@ def gen_phobos_fonts(fonts_dir: str) -> str:
         ("phobos-ui.ttf", "kFontPhobosUi"),
         ("phobos-display.ttf", "kFontPhobosDisplay"),
         ("phobos-hud.ttf", "kFontPhobosHud"),
+        ("phobos-wide.ttf", "kFontPhobosWide"),
     ]
     lines = [
         "// Generated from games/ac2/port/fonts/phobos/*.ttf (MIT) by gen_settings_assets.py. Do not edit.",
