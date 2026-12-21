@@ -4,6 +4,7 @@
 
 <p>
   <a href="https://recomplauncher.com"><picture><source media="(prefers-color-scheme: dark)" srcset="https://recomplauncher.com/assets/press/launcher/badge-light.svg"><img alt="Get it on RecompLauncher" src="https://recomplauncher.com/assets/press/launcher/badge-dark.svg" height="48"></picture></a>
+  <a href="https://github.com/Zexyen/NEST"><img alt="Launch with NEST" src="https://img.shields.io/badge/NEST-Armored_Core_Launcher-18181b?style=for-the-badge" height="48"></a>
 </p>
 
 A native PC port of *Armored Core 2* (PS2, NTSC-U, SLUS-200.14), built by
