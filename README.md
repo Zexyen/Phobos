@@ -55,6 +55,10 @@ Download the latest build from
 - **Linux x64 (AppImage):** `chmod +x AC2-PC-*-linux-x64.AppImage` and run it.
 - **Linux x64 (Tarball):** extract `AC2-PC-*-linux-x64.tar.gz` and run `./ac2`.
 
+You can also download, update, and launch Phobos alongside the other
+*Armored Core* static recompilation projects with
+[NEST](https://github.com/Zexyen/NEST).
+
 You need Windows 10/11 x64 or Linux x86-64, a Vulkan 1.1+ GPU, a 64-bit CPU
 with SSE4.1 (AVX2 recommended; `ac2-sse4` is bundled and selected
 automatically on older CPUs), and your own disc image of *Armored Core 2*
@@ -148,8 +152,9 @@ port actually use for AC2 is in [`launcher/settings.json`](launcher/settings.jso
 
 ## Brand
 
-The project is named **Phobos**, mission 02 of the **Nest Program**, which
-aims to cover the Armored Core series ([codenames](docs/brand/CODENAMES.md)).
+The project is named **Phobos**, mission 02 of the
+[**Nest Program**](https://github.com/Zexyen/NEST), which aims to cover the
+Armored Core series ([codenames](docs/brand/CODENAMES.md)).
 
 - Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at
   1024, 512, 256 and 64 px), used as the project's emblem.
