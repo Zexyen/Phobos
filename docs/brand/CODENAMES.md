@@ -3,7 +3,7 @@
 **Rule:** every project is named after *where the game is fought*, a place, like Moon River and Hotel Luigi.
 One codename covers a game and the expansions set in the same world, so the list stays short as the series grows.
 
-**Umbrella:** **Nest Program**, the hub every sortie starts from. Each game is a numbered mission (Phobos is mission 02) and gets its own mission patch in the shared ring design.
+**Umbrella:** **Nest Program**, the hub every sortie starts from. Each game is a numbered mission (Phobos is mission 02) and gets its own logo: the codename, with one letter drawn as a picture in the game's color.
 
 | Codename | Games it covers | Platform | Why |
 |---|---|---|---|

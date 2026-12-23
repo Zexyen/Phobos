@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/brand/patch/nest-program-phobos-patch-512.png" width="280" alt="Phobos, Nest Program mission patch"></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/brand/logo/phobos-logo-dark.svg"><img src="docs/brand/logo/phobos-logo-light.svg" width="480" alt="Phobos"></picture></p>
 
 # Phobos
 
@@ -157,11 +157,14 @@ The project is named **Phobos**, mission 02 of the
 [**Nest Program**](https://github.com/Zexyen/NEST), which aims to cover the
 Armored Core series ([codenames](docs/brand/CODENAMES.md)).
 
-- Mission patch: [`docs/brand/patch/`](docs/brand/patch/) (SVG, plus PNG at
-  1024, 512, 256 and 64 px), used as the project's emblem.
+- Logo: [`docs/brand/logo/`](docs/brand/logo/) (SVG and PNG, for dark and light
+  backgrounds and in one color). The first O is Mars crossed by the overboost
+  streak, and that letter on its own is the mark.
 - App icon: [`docs/brand/icon/`](docs/brand/icon/) (SVG, PNG from 16 to
-  1024 px, `.ico`, and the frame-only mark). `assets/icon.png` and
-  `assets/icon.ico` are copies for the launcher and shortcuts.
+  1024 px, and `.ico`). `assets/icon.png`, `assets/icon.ico` and
+  `games/ac2/port/icon.ico` are copies for the launcher, shortcuts and
+  executable.
+- The original mission patch is kept in [`docs/brand/patch/`](docs/brand/patch/).
 - The Affogato Launcher's original design mockup, themed to the game's UI:
   [`docs/brand/launcher-mockup/index.html`](docs/brand/launcher-mockup/index.html).
   The working launcher is in [`launcher/`](launcher/).
