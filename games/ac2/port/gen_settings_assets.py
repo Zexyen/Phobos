@@ -214,7 +214,7 @@ def main() -> None:
     parser.add_argument("--phobos-fonts", default=None, help="Directory with Phobos Type TTF files")
     parser.add_argument("--out-phobos-fonts", default=None, help="Output path for phobos_fonts.inc")
     parser.add_argument("--art-icon", default=None, help="Path to assets/icon.png")
-    parser.add_argument("--art-patch", default=None, help="Path to nest-program-phobos-patch-1024.png")
+    parser.add_argument("--art-patch", default=None, help="Path to docs/brand/logo/phobos-mark-1024.png")
     parser.add_argument("--out-art", default=None, help="Output path for launcher_art.inc")
     args = parser.parse_args()
 

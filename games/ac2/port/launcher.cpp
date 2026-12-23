@@ -1459,7 +1459,7 @@ private:
             }
         }
 
-        // Hero mission patch centered in right area (x=480..1244, y=96..408).
+        // Hero logo mark centered in right area (x=480..1244, y=96..408).
         const int patch_sz_i = std::max(32, I(296.0f));
         const DecodedImage& patch_img = art.PatchAt(patch_sz_i);
         if (!patch_img.rgba.empty()) {
