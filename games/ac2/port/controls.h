@@ -115,6 +115,10 @@ u16 MapNativeMouseButtons(u32 effective_buttons, float wheel, MouseWheelState& w
    buttons), Modern and AC4 / Nexus. */
 u16 MapControllerSticks(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);
 
+/* Share of AC2's top turn or look speed a right stick axis (0x80 centred) asks
+   for: 0 inside the deadzone, 1 at full travel. */
+float StickLookScale(u8 axis);
+
 /* Maps raw controller sticks/buttons into AC2's active-high PS2 button mask
    using the AC6-style Modern twin-stick layout. */
 u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);
