@@ -401,7 +401,7 @@
       "Modern"
      ],
      "default": "classic",
-     "help": "Classic uses original PS2 buttons (rebindable in AC2's in-game Key Assign). Classic + Analog keeps your in-game Key Assign buttons and binds the left stick to move/strafe and right stick to turn/look. Modern uses an AC6-style twin-stick preset (R2 fire, L2 blade). Menus stay normal."
+     "help": "Classic uses original PS2 buttons (rebindable in AC2's in-game Key Assign). Classic + Analog keeps your in-game Key Assign buttons and adds left stick move/strafe and right stick turn/look. Modern uses an AC6-style twin-stick preset (R2 fire, L2 blade, D-pad Down Limiter Release). Menus stay normal."
     },
     {
      "key": "invert_look_y",

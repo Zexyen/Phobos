@@ -574,6 +574,12 @@ void TestControllerLayoutsAndClassicAnalog() {
     pad.l2 = 255;
     EXPECT(ac2::MapModernController(pad, custom, false) == u16(custom.forward | custom.event_blade));
 
+    // D-pad Down is Limiter Release in Modern (L3 + R3 opens the settings overlay).
+    const u16 limiter_release = u16(custom.look_up | custom.look_down | custom.over_boost);
+    pad = ps2host::HostPadState{};
+    pad.buttons = Bit(kDown);
+    EXPECT(ac2::MapModernController(pad, custom, false) == limiter_release);
+
     // End-to-end through CaptureController + AcInputUpdateOverride (F_00138AB8).
     g_port_options.clear();
     ac2::RegisterControlOverrides();
@@ -682,6 +688,7 @@ void TestControllerLayoutsAndClassicAnalog() {
     g_settings["invert_look_y"] = "off";
     EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
            u16(custom.event_blade | custom.forward | custom.turn_right | custom.look_up));
+    EXPECT(run_pad_frame(0u, 0x001089DCu, pad) == limiter_release);
 
     // 2P splitscreen VS: Player 1 also gets Classic + Analog with P1's own
     // ActionMasks.
