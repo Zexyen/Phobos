@@ -121,7 +121,8 @@ enters through `F_00138AB8(player, buttons)`.
   `ac+0x81E` into `ob_state+0x18` and suppresses normal Over Boost activation on
   that frame. `MapNativeKeyboardGameplay` binds Limiter Release to `play.r1`
   (`X` by default), emitting `look_up | look_down | over_boost` from the live
-  `ActionMasks`.
+  `ActionMasks`. `MapModernController` does the same on D-pad Down, because
+  L3 + R3 opens the settings overlay.
 
 ## Button Prompts & Key Assign UI
 

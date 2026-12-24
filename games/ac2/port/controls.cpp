@@ -804,6 +804,9 @@ u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& a, 
     if (raw.buttons & Bit(kL3)) out |= a.over_boost;
     if (raw.buttons & Bit(kR3)) out |= u16(a.look_up | a.look_down);
 
+    // D-pad Down = Limiter Release: its R3 + L3 combo here opens the settings overlay instead.
+    if (raw.buttons & Bit(kDown)) out |= u16(a.look_up | a.look_down | a.over_boost);
+
     // System buttons pass through untouched.
     out |= u16(raw.buttons & (Bit(kStart) | Bit(kSelect)));
 
@@ -839,7 +842,7 @@ void RegisterControlOverrides() {
     layout.help =
         "Classic: original PS2 controls (in-game Key Assign). Classic + Analog: keeps in-game Key Assign "
         "buttons and adds twin-stick (L-Stick move/strafe, R-Stick turn/look). Modern: AC6-style twin-stick "
-        "preset. Menus stay normal.";
+        "preset (D-pad Down: Limiter Release). Menus stay normal.";
     layout.values = {"CLASSIC", "CLASSIC + ANALOG", "MODERN"};
     layout.now = [] {
         switch (ActiveControllerLayout()) {

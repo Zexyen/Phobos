@@ -334,7 +334,7 @@
       "id": "controller_layout",
       "label": "Controller Layout",
       "group": "Controls",
-      "help": "Classic uses original PS2 controls; Classic + Analog keeps in-game Key Assign buttons and adds twin-stick move/look; Modern uses an AC6-style twin-stick preset.",
+      "help": "Classic uses original PS2 controls; Classic + Analog keeps in-game Key Assign buttons and adds twin-stick move/look; Modern uses an AC6-style twin-stick preset (D-pad Down: Limiter Release).",
       "choices": [
         { "label": "Classic", "set": { "controller_layout": "classic" } },
         { "label": "Classic + Analog", "set": { "controller_layout": "classic_analog" } },
