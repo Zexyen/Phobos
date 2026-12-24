@@ -580,6 +580,24 @@ void TestControllerLayoutsAndClassicAnalog() {
     pad.buttons = Bit(kDown);
     EXPECT(ac2::MapModernController(pad, custom, false) == limiter_release);
 
+    // MapNexusController: every button, plus an analog-only trigger pull.
+    const struct { int input; u16 want; } nexus[] = {
+        {kR1, custom.fire_weapon}, {kL1, custom.event_blade}, {kR2, custom.boost},
+        {kL2, custom.change_weapon}, {kCross, custom.over_boost}, {kCircle, custom.extension},
+        {kR3, u16(custom.look_up | custom.look_down)}, {kDown, limiter_release},
+        {kStart, Bit(kStart)}, {kSelect, Bit(kSelect)},
+        {kSquare, 0}, {kTriangle, 0}, {kL3, 0}, {kUp, 0}, {kLeft, 0}, {kRight, 0},
+    };
+    for (const auto& n : nexus) {
+        ps2host::HostPadState p{};
+        p.buttons = Bit(n.input);
+        EXPECT(ac2::MapNexusController(p, custom, false) == n.want);
+    }
+    ps2host::HostPadState trigger{};
+    trigger.r2 = 255;
+    trigger.sticks[3] = 0x00;
+    EXPECT(ac2::MapNexusController(trigger, custom, false) == u16(custom.forward | custom.boost));
+
     // End-to-end through CaptureController + AcInputUpdateOverride (F_00138AB8).
     g_port_options.clear();
     ac2::RegisterControlOverrides();
@@ -588,7 +606,7 @@ void TestControllerLayoutsAndClassicAnalog() {
     EXPECT(g_controller_filter != nullptr);
     if (it_input == g_overrides.end() || !g_controller_filter) return;
 
-    // Verify PortOption exposes CLASSIC / CLASSIC + ANALOG / MODERN cleanly.
+    // Verify PortOption exposes every layout.
     const ps2host::PortOption* layout_opt = nullptr;
     for (const auto& opt : g_port_options) {
         if (opt.name == "CONTROLLER LAYOUT") {
@@ -598,7 +616,7 @@ void TestControllerLayoutsAndClassicAnalog() {
     }
     EXPECT(layout_opt != nullptr);
     if (layout_opt) {
-        EXPECT(layout_opt->values.size() == 3u);
+        EXPECT(layout_opt->values.size() == 4u);
         layout_opt->set(0);
         EXPECT(g_settings["controller_layout"] == "classic");
         EXPECT(layout_opt->now() == 0);
@@ -608,6 +626,9 @@ void TestControllerLayoutsAndClassicAnalog() {
         layout_opt->set(2);
         EXPECT(g_settings["controller_layout"] == "modern");
         EXPECT(layout_opt->now() == 2);
+        layout_opt->set(3);
+        EXPECT(g_settings["controller_layout"] == "nexus");
+        EXPECT(layout_opt->now() == 3);
     }
 
     constexpr u32 kAc0 = 0x002BB8F0u;
@@ -689,6 +710,11 @@ void TestControllerLayoutsAndClassicAnalog() {
     EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
            u16(custom.event_blade | custom.forward | custom.turn_right | custom.look_up));
     EXPECT(run_pad_frame(0u, 0x001089DCu, pad) == limiter_release);
+
+    // AC4 / Nexus: L2 is weapon change, whatever Key Config has on it.
+    g_settings["controller_layout"] = "nexus";
+    EXPECT(run_pad_frame(0u, 0x001089DCu, combo) ==
+           u16(custom.change_weapon | custom.forward | custom.turn_right | custom.look_up));
 
     // 2P splitscreen VS: Player 1 also gets Classic + Analog with P1's own
     // ActionMasks.

@@ -393,15 +393,17 @@
      "values": [
       "classic",
       "classic_analog",
-      "modern"
+      "modern",
+      "nexus"
      ],
      "labels": [
       "Classic",
       "Classic + Analog",
-      "Modern"
+      "Modern",
+      "AC4 / Nexus"
      ],
      "default": "classic",
-     "help": "Classic uses original PS2 buttons (rebindable in AC2's in-game Key Assign). Classic + Analog keeps your in-game Key Assign buttons and adds left stick move/strafe and right stick turn/look. Modern uses an AC6-style twin-stick preset (R2 fire, L2 blade, D-pad Down Limiter Release). Menus stay normal."
+     "help": "Classic: original PS2 buttons. Classic + Analog: adds left stick move/strafe, right stick turn/look. Both use the in-game Key Assign. Modern: AC6-style (R2 fire, L2 blade). AC4 / Nexus: R1 fire, L1 blade, R2 boost, L2 weapon change, Cross Over Boost, Circle extension. D-pad Down: Limiter Release."
     },
     {
      "key": "invert_look_y",
@@ -416,7 +418,7 @@
       "On"
      ],
      "default": "off",
-     "help": "With Classic + Analog or Modern controller layout, pushing the right stick up looks down."
+     "help": "With any twin-stick controller layout, pushing the right stick up looks down."
     },
     {
      "key": "mouse_look",
