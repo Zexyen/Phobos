@@ -119,6 +119,20 @@ u16 MapControllerSticks(const ps2host::HostPadState& raw, const ActionMasks& act
    for: 0 inside the deadzone, 1 at full travel. */
 float StickLookScale(u8 axis);
 
+/* The left stick as a direction in AC2's own axes, relative to where the AC
+   faces (-z forward, +x left), and the share of its top speed asked for:
+   scale 0 inside the deadzone, 1 at full travel. */
+struct StickMove {
+    float x = 0.0f;
+    float z = 0.0f;
+    float scale = 0.0f;
+};
+StickMove StickMovement(u8 axis_x, u8 axis_y);
+
+/* AC states the left stick steers: walk startup (1), walk (3), boost (5) and
+   airborne (8). Blade, landing and the rest keep their own movement. */
+bool StickMovesAcState(u16 ac_state);
+
 /* Maps raw controller sticks/buttons into AC2's active-high PS2 button mask
    using the AC6-style Modern twin-stick layout. */
 u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);

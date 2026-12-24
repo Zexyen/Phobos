@@ -82,6 +82,12 @@ void F_0013E9D0(lifted::Context&) {
     ++g_f0013e9d0_calls;
     g_seen_pitch_top = ReadF32(kPitchTopSpeed);
 }
+float g_seen_move[3] = {};  // x, z and top speed F_00140D18 was given
+void F_00140D18(lifted::Context& c) {
+    g_seen_move[0] = ReadF32(u32(c.r[5]));
+    g_seen_move[1] = ReadF32(u32(c.r[5]) + 8u);
+    std::memcpy(&g_seen_move[2], &c.f[12], sizeof(float));
+}
 void F_00140AF8(lifted::Context& c) { std::memcpy(&g_seen_turn_top, &c.f[13], sizeof g_seen_turn_top); }
 
 void F_00138AB8(lifted::Context& c) {
@@ -101,6 +107,14 @@ void F_00138AB8(lifted::Context& c) {
     std::memcpy(&turn_ctx.f[13], &top, sizeof top);
     it = g_overrides.find(0x00140AF8u);
     if (it != g_overrides.end()) it->second(turn_ctx);
+    // ... and F_00140D18(ac_base, world acceleration, top speed): forward at yaw 0.
+    lifted::Context move_ctx = turn_ctx;
+    move_ctx.r[5] = 0x00100000u;
+    WriteF32(0x00100000u, 0.0f);
+    WriteF32(0x00100008u, -2.0f);
+    std::memcpy(&move_ctx.f[12], &top, sizeof top);
+    it = g_overrides.find(0x00140D18u);
+    if (it != g_overrides.end()) it->second(move_ctx);
 }
 
 namespace ac2 {
@@ -550,8 +564,8 @@ void TestControllerLayoutsAndClassicAnalog() {
     EXPECT(ac2::MapControllerSticks(pad, custom, false) == 0u);
     pad.sticks[0] = 0x80 + 0x1C;
     pad.sticks[1] = 0x80 - 0x1C;
-    pad.sticks[2] = 0x80 - 0x1C;
-    pad.sticks[3] = 0x80 + 0x1C;
+    pad.sticks[2] = 0x80 - 0x13;  // the left stick's deadzone is round
+    pad.sticks[3] = 0x80 + 0x13;
     EXPECT(ac2::MapControllerSticks(pad, custom, false) == 0u);
 
     // Left stick drives forward/back/strafe using live ActionMasks.
@@ -770,6 +784,42 @@ void TestControllerLayoutsAndClassicAnalog() {
     g_settings["controller_layout"] = "classic";
     run_pad_frame(1u, 0x00109B78u, half);
     EXPECT(g_seen_turn_top == 1.0f && g_seen_pitch_top == 0.027f);
+
+    // Left stick: nearest of AC2's 8 directions as buttons, exact angle and
+    // travel in F_00140D18. The stubbed AC walks forward (0, -2) at top speed 1.
+    auto moved = [&](float x, float z, float speed) {
+        return near(g_seen_move[0], x) && near(g_seen_move[1], z) && near(g_seen_move[2], speed);
+    };
+    const u32 ac1 = kAc0 + kAcStride;
+    g_settings["controller_layout"] = "modern";
+    g_mem.Write(ac1 + 0x0Cu, 3u, 2);
+    WriteF32(ac1 + 0x64u, 0.0f);
+    ps2host::HostPadState push{};
+    push.sticks[3] = 0x80 - 0x4A;
+    EXPECT(run_pad_frame(1u, 0x00109B78u, push) == custom.forward);
+    EXPECT(moved(0.0f, -2.0f, 0.5f));
+    push.sticks[2] = 0x80 + 30;  // 14 degrees right (-x) of forward, full travel
+    push.sticks[3] = 0x80 - 120;
+    EXPECT(run_pad_frame(1u, 0x00109B78u, push) == custom.forward);
+    const float r = std::sqrt(30.0f * 30.0f + 120.0f * 120.0f);
+    EXPECT(moved(-2.0f * 30.0f / r, -2.0f * 120.0f / r, 1.0f));
+    // Let go: held, as AC2 still acts on the button for a moment.
+    EXPECT(run_pad_frame(1u, 0x00109B78u, ps2host::HostPadState{}) == 0u);
+    EXPECT(moved(-2.0f * 30.0f / r, -2.0f * 120.0f / r, 1.0f));
+    push.sticks[2] = 0x80 + 90;
+    push.sticks[3] = 0x80 + 90;
+    EXPECT(run_pad_frame(1u, 0x00109B78u, push) == u16(custom.back | custom.strafe_right));
+    EXPECT(moved(0.0f, -2.0f, 1.0f));  // AC2 is not moving that way yet
+    push = ps2host::HostPadState{};
+    push.sticks[3] = 0x80 - 0x4A;
+    g_mem.Write(ac1 + 0x0Cu, 11u, 2);  // blade: not steered
+    run_pad_frame(1u, 0x00109B78u, push);
+    EXPECT(moved(0.0f, -2.0f, 1.0f));
+    g_mem.Write(ac1 + 0x0Cu, 3u, 2);
+    g_settings["controller_layout"] = "classic_analog";
+    push.buttons = custom.forward;  // a held direction button walks at full speed
+    run_pad_frame(1u, 0x00109B78u, push);
+    EXPECT(moved(0.0f, -2.0f, 1.0f));
 
     // Reset settings so later tests see defaults.
     g_settings.erase("controller_layout");

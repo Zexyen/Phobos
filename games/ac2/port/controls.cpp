@@ -62,6 +62,7 @@ extern void F_001030A0(lifted::Context& c);
 extern void F_00138AB8(lifted::Context& c);
 extern void F_0013E9D0(lifted::Context& c);
 extern void F_00140AF8(lifted::Context& c);
+extern void F_00140D18(lifted::Context& c);
 
 namespace ac2 {
 namespace {
@@ -71,6 +72,7 @@ constexpr u32 kPauseMenuAddr = 0x001030A0u;
 constexpr u32 kAcInputUpdateAddr = 0x00138AB8u;
 constexpr u32 kAcPitchUpdateAddr = 0x0013E9D0u;
 constexpr u32 kAcTurnUpdateAddr = 0x00140AF8u;
+constexpr u32 kAcMoveUpdateAddr = 0x00140D18u;
 
 constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcStructStride = 0x38E0u;
@@ -113,7 +115,7 @@ constexpr u32 kRaVsMain = 0x00109B78u;
 // applies a 12.5% inner deadzone).
 constexpr int kStickCenter = 0x80;
 constexpr int kStickThreshold = 0x1C;
-// Travel that already gives full look speed: worn sticks stop short of 0x7F.
+// Travel that already gives full speed: worn sticks stop short of 0x7F.
 constexpr int kStickFull = 0x78;
 // Trigger pull threshold (matches window_display.cpp's 25% travel threshold).
 constexpr u8 kTriggerThreshold = 64;
@@ -180,6 +182,10 @@ struct StickLook {
 StickLook g_stick_look[kPorts];
 u32 g_stick_look_ac = 0;
 StickLook g_stick_look_now;
+
+// The same for the left stick, for F_00140D18 (movement).
+StickMove g_stick_move[kPorts];
+StickMove g_stick_move_now;
 
 // AC2 still acts on a button just after its release, so a released stick keeps
 // its last scale: back at 1 at once, the turn would speed up as it ends.
@@ -499,6 +505,12 @@ void AcInputUpdateOverride(lifted::Context& c) {
     UpdateLookScale(look.turn, (buttons & (actions.turn_left | actions.turn_right)) != 0, sticks.sticks[0]);
     UpdateLookScale(look.pitch, (buttons & (actions.look_up | actions.look_down)) != 0, sticks.sticks[1]);
     g_stick_look_now = look;
+    // Held after release for the same reason; a direction button moves AC2's own way.
+    StickMove& move = g_stick_move[player];
+    const StickMove stick_move = StickMovement(sticks.sticks[2], sticks.sticks[3]);
+    if (buttons & (actions.forward | actions.back | actions.strafe_left | actions.strafe_right)) move = StickMove{};
+    else if (stick_move.scale > 0.0f) move = stick_move;
+    g_stick_move_now = move;
     c.r[5] = u64(buttons | stick_buttons);
     g_live_human_p0_active = live_p0;
     F_00138AB8(c);
@@ -518,6 +530,35 @@ void AcTurnOverride(lifted::Context& c) {
         std::memcpy(&c.f[13], &top, sizeof top);
     }
     F_00140AF8(c);
+}
+
+/* Hook on F_00140D18(ac, r5 = acceleration in world space, f12 = top speed):
+   walking (whose acceleration is its animation's step), boosting and airborne
+   movement all go through it, on every leg type. AC2 only knows 8 directions,
+   so point the acceleration where the left stick points and scale the top speed
+   by its travel. */
+void AcMoveOverride(lifted::Context& c) {
+    const u32 ac_base = u32(c.r[4]);
+    const StickMove& move = g_stick_move_now;
+    if (ac_base == g_stick_look_ac && move.scale > 0.0f) {
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        const u32 vec = u32(c.r[5]);
+        const float x = ReadF32(mem, vec), z = ReadF32(mem, vec + 8u);
+        const float length = std::sqrt(x * x + z * z);
+        const float yaw = ReadF32(mem, ac_base + kAcYawOffset);
+        const float to_x = move.x * std::cos(yaw) + move.z * std::sin(yaw);
+        const float to_z = move.z * std::cos(yaw) - move.x * std::sin(yaw);
+        // Only near the direction AC2 is moving in: it acts on a new one a little later.
+        if (StickMovesAcState(u16(mem.Read(ac_base + kAcStateOffset, 2))) && x * to_x + z * to_z > 0.7f * length) {
+            WriteF32(mem, vec, to_x * length);
+            WriteF32(mem, vec + 8u, to_z * length);
+            float top = 0.0f;
+            std::memcpy(&top, &c.f[12], sizeof top);
+            top *= move.scale;
+            std::memcpy(&c.f[12], &top, sizeof top);
+        }
+    }
+    F_00140D18(c);
 }
 
 /* Hook on F_0013E9D0(ac): runs inside F_00138AB8 after digital pitch update
@@ -817,22 +858,38 @@ u16 MapNativeMouseButtons(u32 effective_buttons, float wheel, MouseWheelState& w
     return out;
 }
 
-float StickLookScale(u8 axis) {
-    const int travel = std::abs(int(axis) - kStickCenter);
-    if (travel <= kStickThreshold) return 0.0f;
-    return std::min(1.0f, float(travel - kStickThreshold) / float(kStickFull - kStickThreshold));
+namespace {
+float StickTravelScale(float travel) {
+    return std::clamp((travel - float(kStickThreshold)) / float(kStickFull - kStickThreshold), 0.0f, 1.0f);
 }
+}  // namespace
+
+float StickLookScale(u8 axis) { return StickTravelScale(std::fabs(float(axis) - float(kStickCenter))); }
+
+StickMove StickMovement(u8 axis_x, u8 axis_y) {
+    const float x = float(axis_x) - float(kStickCenter), y = float(axis_y) - float(kStickCenter);
+    const float travel = std::sqrt(x * x + y * y);
+    StickMove move;
+    move.scale = StickTravelScale(travel);
+    if (move.scale > 0.0f) {
+        move.x = -x / travel;
+        move.z = y / travel;
+    }
+    return move;
+}
+
+bool StickMovesAcState(u16 ac_state) { return ac_state == 1u || ac_state == 3u || ac_state == 5u || ac_state == 8u; }
 
 u16 MapControllerSticks(const ps2host::HostPadState& raw, const ActionMasks& a, bool invert_look_y) {
     u16 out = 0;
 
-    // Left Stick (sticks[2]=X, sticks[3]=Y): movement and strafing.
-    const int lx = int(raw.sticks[2]) - kStickCenter;
-    const int ly = int(raw.sticks[3]) - kStickCenter;
-    if (ly < -kStickThreshold) out |= a.forward;
-    if (ly > kStickThreshold) out |= a.back;
-    if (lx < -kStickThreshold) out |= a.strafe_left;
-    if (lx > kStickThreshold) out |= a.strafe_right;
+    // Left Stick (sticks[2]=X, sticks[3]=Y): the nearest of AC2's 8 directions.
+    const StickMove move = StickMovement(raw.sticks[2], raw.sticks[3]);
+    constexpr float kOctant = 0.38268343f;  // sin(22.5 deg)
+    if (move.z < -kOctant) out |= a.forward;
+    if (move.z > kOctant) out |= a.back;
+    if (move.x > kOctant) out |= a.strafe_left;
+    if (move.x < -kOctant) out |= a.strafe_right;
 
     // Right Stick (sticks[0]=X, sticks[1]=Y): turn and vertical look.
     const int rx = int(raw.sticks[0]) - kStickCenter;
@@ -925,6 +982,7 @@ void RegisterControlOverrides() {
     ps2host::Override(kAcPitchUpdateAddr, AcPitchAndMouseCameraOverride,
                       "AC2 native raw mouse camera yaw/pitch control");
     ps2host::Override(kAcTurnUpdateAddr, AcTurnOverride, "AC2 analog right stick turn speed");
+    ps2host::Override(kAcMoveUpdateAddr, AcMoveOverride, "AC2 analog left stick movement");
 
     ps2host::PortOption layout;
     layout.page = "CONTROLS";
