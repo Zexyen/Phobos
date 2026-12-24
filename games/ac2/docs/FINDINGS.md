@@ -97,7 +97,15 @@ enters through `F_00138AB8(player, buttons)`.
   build up to: `f13` of `F_00140AF8(ac, acceleration, top speed)`, which every AC
   state turns through, and the pitch top speed at `0x004299D4` (0.027 rad/frame,
   shared by all ACs, so only changed around the player's own `F_0013E9D0`).
-  Full travel is AC2's own top speed. Movement (left stick) stays 8-way on/off.
+  Full travel is AC2's own top speed.
+- Analog left stick: AC2 picks one of 8 directions (`F_0013FA68`, unit vectors at
+  `0x003C7F90`, `-z` forward, `+x` left). `F_00140D18(ac, world acceleration,
+  top speed)` then moves the AC in states `1`/`3` (walk), `5` (boost) and `8`
+  (airborne) on every leg type: through `F_00140BB8` with the leg's own speeds, or
+  for biped walking through `F_00144A40`, whose vector is the animation's step.
+  The port turns that vector to the stick's angle and scales the top speed by its
+  travel. The walk animation keeps its speed: its frames are whole numbers and
+  footsteps (`F_001448D8`) fire on exact ones.
 - Post-battle / mission-ending states (`0x002B67D0 + 0x11D` in `{3, 4, 5}`):
   `F_00108338` and `F_00109300` keep calling `F_00138AB8` with zeroed gameplay
   buttons (`0x0010897C..0x0010898C`) while `F_0012B600` (`0x0012B9C4..0x0012BBA4`)
