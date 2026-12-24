@@ -1,6 +1,6 @@
 /*
  * Armored Core 2: Native keyboard & raw mouse camera support, plus Classic +
- * Analog (rebindable Key Assign + twin-stick) and Modern (AC6-style)
+ * Analog (rebindable Key Assign + twin-stick), Modern (AC6-style) and AC4 / Nexus
  * controller layouts.
  *
  * AC2 separates menu input (F_001ECF58, F_00235D00, F_00268EA0, pause menu
@@ -182,11 +182,13 @@ enum class ControllerLayout {
     kClassic,
     kClassicAnalog,
     kModern,
+    kNexus,
 };
 
 ControllerLayout ActiveControllerLayout() {
     const std::string v = ps2host::Setting("controller_layout", "classic");
     if (v == "modern") return ControllerLayout::kModern;
+    if (v == "nexus") return ControllerLayout::kNexus;
     if (v == "classic_analog") return ControllerLayout::kClassicAnalog;
     return ControllerLayout::kClassic;
 }
@@ -409,8 +411,8 @@ void AcInputUpdateOverride(lifted::Context& c) {
     const ActionMasks actions = ReadActionMasks(mem, player);
     u16 buttons = u16(c.r[5]);
 
-    // Controller layout translation: Modern replaces controller buttons with
-    // AC6 defaults + twin-stick; Classic + Analog keeps AC2's in-game Key
+    // Controller layout translation: Modern and AC4 / Nexus replace controller
+    // buttons with a fixed preset + twin-stick; Classic + Analog keeps AC2's in-game Key
     // Assign buttons intact and layers twin-stick move/look on top.
     const ControllerLayout layout = ActiveControllerLayout();
     if (layout != ControllerLayout::kClassic) {
@@ -419,6 +421,9 @@ void AcInputUpdateOverride(lifted::Context& c) {
             if (layout == ControllerLayout::kModern) {
                 buttons = u16((buttons & ~cap.state.buttons) |
                               MapModernController(cap.state, actions, InvertLookYEnabled()));
+            } else if (layout == ControllerLayout::kNexus) {
+                buttons = u16((buttons & ~cap.state.buttons) |
+                              MapNexusController(cap.state, actions, InvertLookYEnabled()));
             } else {
                 buttons |= MapControllerSticks(cap.state, actions, InvertLookYEnabled());
             }
@@ -813,6 +818,31 @@ u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& a, 
     return out;
 }
 
+u16 MapNexusController(const ps2host::HostPadState& raw, const ActionMasks& a, bool invert_look_y) {
+    using namespace ps2host::bindings;
+    u16 out = MapControllerSticks(raw, a, invert_look_y);
+
+    // Shoulders are the arms, triggers are boost and weapon change.
+    const bool r2 = (raw.buttons & Bit(kR2)) != 0 || raw.r2 > kTriggerThreshold;
+    const bool l2 = (raw.buttons & Bit(kL2)) != 0 || raw.l2 > kTriggerThreshold;
+    if (raw.buttons & Bit(kR1)) out |= a.fire_weapon;
+    if (raw.buttons & Bit(kL1)) out |= a.event_blade;
+    if (r2) out |= a.boost;
+    if (l2) out |= a.change_weapon;
+
+    if (raw.buttons & Bit(kCross)) out |= a.over_boost;
+    if (raw.buttons & Bit(kCircle)) out |= a.extension;
+
+    // R3 = Center Camera and D-pad Down = Limiter Release, as in Modern.
+    if (raw.buttons & Bit(kR3)) out |= u16(a.look_up | a.look_down);
+    if (raw.buttons & Bit(kDown)) out |= u16(a.look_up | a.look_down | a.over_boost);
+
+    // System buttons pass through untouched.
+    out |= u16(raw.buttons & (Bit(kStart) | Bit(kSelect)));
+
+    return out;
+}
+
 void ReloadPlayKeys() {
     g_play_keys = ps2host::bindings::Load(ps2host::bindings::Device::kKeyboard, "play", DefaultGameplayKeys());
     g_keys_loaded = true;
@@ -832,7 +862,7 @@ void RegisterControlOverrides() {
     ps2host::Override(kPauseMenuAddr, PauseMenuOverride, "AC2 pause menu: release mouse capture and Esc resume");
     ps2host::Override(kMapScreenAddr, MapScreenOverride, "AC2 map overlay: release mouse capture and Esc close");
     ps2host::Override(kAcInputUpdateAddr, AcInputUpdateOverride,
-                      "AC2 native keyboard, mouse buttons, and Modern controller layout");
+                      "AC2 native keyboard, mouse buttons, and controller layouts");
     ps2host::Override(kAcPitchUpdateAddr, AcPitchAndMouseCameraOverride,
                       "AC2 native raw mouse camera yaw/pitch control");
 
@@ -840,20 +870,21 @@ void RegisterControlOverrides() {
     layout.page = "CONTROLS";
     layout.name = "CONTROLLER LAYOUT";
     layout.help =
-        "Classic: original PS2 controls (in-game Key Assign). Classic + Analog: keeps in-game Key Assign "
-        "buttons and adds twin-stick (L-Stick move/strafe, R-Stick turn/look). Modern: AC6-style twin-stick "
-        "preset (D-pad Down: Limiter Release). Menus stay normal.";
-    layout.values = {"CLASSIC", "CLASSIC + ANALOG", "MODERN"};
+        "Classic: original PS2 controls. Classic + Analog: adds twin sticks (move/strafe, turn/look). Both use "
+        "the in-game Key Assign. Modern: AC6-style preset. AC4 / Nexus: R1/L1 arms, R2 boost, L2 change weapon. "
+        "D-pad Down is Limiter Release in both presets.";
+    layout.values = {"CLASSIC", "CLASSIC + ANALOG", "MODERN", "AC4 / NEXUS"};
     layout.now = [] {
         switch (ActiveControllerLayout()) {
             case ControllerLayout::kClassicAnalog: return 1;
             case ControllerLayout::kModern: return 2;
+            case ControllerLayout::kNexus: return 3;
             case ControllerLayout::kClassic:
             default: return 0;
         }
     };
     layout.set = [](int i) {
-        const char* v = (i == 1) ? "classic_analog" : (i == 2) ? "modern" : "classic";
+        const char* v = (i == 1) ? "classic_analog" : (i == 2) ? "modern" : (i == 3) ? "nexus" : "classic";
         ps2host::SetSetting("controller_layout", v);
     };
 
@@ -861,8 +892,7 @@ void RegisterControlOverrides() {
     invert_y.page = "CONTROLS";
     invert_y.name = "INVERT LOOK Y";
     invert_y.help =
-        "Classic + Analog and Modern controller layouts: invert right stick vertical look (up looks down, down looks "
-        "up).";
+        "All twin-stick controller layouts: invert right stick vertical look (up looks down, down looks up).";
     invert_y.values = {"OFF", "ON"};
     invert_y.now = [] { return InvertLookYEnabled() ? 1 : 0; };
     invert_y.set = [](int i) { ps2host::SetSettingOn("invert_look_y", i == 1); };

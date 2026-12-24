@@ -334,11 +334,12 @@
       "id": "controller_layout",
       "label": "Controller Layout",
       "group": "Controls",
-      "help": "Classic uses original PS2 controls; Classic + Analog keeps in-game Key Assign buttons and adds twin-stick move/look; Modern uses an AC6-style twin-stick preset (D-pad Down: Limiter Release).",
+      "help": "Classic uses original PS2 controls; Classic + Analog keeps in-game Key Assign buttons and adds twin-stick move/look; Modern uses an AC6-style twin-stick preset (D-pad Down: Limiter Release); AC4 / Nexus uses R1 fire, L1 blade, R2 boost, L2 change weapon, Cross Over Boost, Circle extension and D-pad Down Limiter Release.",
       "choices": [
         { "label": "Classic", "set": { "controller_layout": "classic" } },
         { "label": "Classic + Analog", "set": { "controller_layout": "classic_analog" } },
-        { "label": "Modern (Twin-Stick)", "set": { "controller_layout": "modern" } }
+        { "label": "Modern (Twin-Stick)", "set": { "controller_layout": "modern" } },
+        { "label": "AC4 / Nexus (Twin-Stick)", "set": { "controller_layout": "nexus" } }
       ],
       "defaults": { "controller_layout": "classic" }
     },
@@ -346,7 +347,7 @@
       "id": "invert_look_y",
       "label": "Invert Look Y",
       "group": "Controls",
-      "help": "Invert vertical right-stick look in Classic + Analog and Modern controller layouts.",
+      "help": "Invert vertical right-stick look in all twin-stick controller layouts.",
       "choices": [
         { "label": "Off", "set": { "invert_look_y": "off" } },
         { "label": "On", "set": { "invert_look_y": "on" } }

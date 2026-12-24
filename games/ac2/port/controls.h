@@ -1,6 +1,6 @@
 /*
- * Armored Core 2: controller layouts (Classic PS2, Classic + Analog, and
- * Modern AC6-style), native keyboard controls, and raw native mouse camera
+ * Armored Core 2: controller layouts (Classic PS2, Classic + Analog,
+ * Modern AC6-style, and AC4 / Nexus), native keyboard controls, and raw native mouse camera
  * look.
  */
 
@@ -112,12 +112,16 @@ u16 MapNativeMouseButtons(u32 effective_buttons, float wheel, MouseWheelState& w
 /* Maps raw controller analog sticks into AC2's active-high PS2 button mask
    using AC2's live ActionMasks (Left Stick = move/strafe, Right Stick =
    turn/look). Used by both Classic + Analog (layered over in-game Key Config
-   buttons) and Modern. */
+   buttons), Modern and AC4 / Nexus. */
 u16 MapControllerSticks(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);
 
 /* Maps raw controller sticks/buttons into AC2's active-high PS2 button mask
    using the AC6-style Modern twin-stick layout. */
 u16 MapModernController(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);
+
+/* Same as MapModernController, with the AC4 / Nexus button layout: weapons on
+   the shoulders, boost and weapon change on the triggers. */
+u16 MapNexusController(const ps2host::HostPadState& raw, const ActionMasks& actions, bool invert_look_y);
 
 /* Registers the PC Settings CONTROLS & KEYBOARD options, keyboard mapper,
    controller capture filter, gameplay input override, and native mouse camera

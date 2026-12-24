@@ -106,6 +106,7 @@ class Validation(unittest.TestCase):
         ok(self.catalog, "controller_layout", "classic")
         ok(self.catalog, "controller_layout", "classic_analog")
         ok(self.catalog, "controller_layout", "modern")
+        ok(self.catalog, "controller_layout", "nexus")
         self.bad("controller_layout", "dualshock")
         ok(self.catalog, "mouse_look", "on")
         ok(self.catalog, "mouse_sensitivity", "120")
