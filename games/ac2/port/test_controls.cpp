@@ -38,6 +38,9 @@ u64 g_frame = 100;
 bool g_focused = true;
 bool g_mouse_captured = false;
 int g_f0013e9d0_calls = 0;
+constexpr u32 kPitchTopSpeed = 0x004299D4u;
+float g_seen_pitch_top = 0.0f;  // top speeds F_0013E9D0 and F_00140AF8 were given
+float g_seen_turn_top = 0.0f;
 u16 (*g_keyboard_mapper)() = nullptr;
 void (*g_controller_filter)(ps2host::HostPadState*) = nullptr;
 std::vector<ps2host::PortOption> g_port_options;
@@ -75,7 +78,11 @@ void F_00102AC8(lifted::Context&) {}
 void F_001030A0(lifted::Context&) {
     if (g_on_f001030a0) g_on_f001030a0();
 }
-void F_0013E9D0(lifted::Context&) { ++g_f0013e9d0_calls; }
+void F_0013E9D0(lifted::Context&) {
+    ++g_f0013e9d0_calls;
+    g_seen_pitch_top = ReadF32(kPitchTopSpeed);
+}
+void F_00140AF8(lifted::Context& c) { std::memcpy(&g_seen_turn_top, &c.f[13], sizeof g_seen_turn_top); }
 
 void F_00138AB8(lifted::Context& c) {
     g_last_f00138ab8_buttons = u16(c.r[5]);
@@ -88,6 +95,12 @@ void F_00138AB8(lifted::Context& c) {
     } else {
         F_0013E9D0(pitch_ctx);
     }
+    // ... then F_00140AF8(ac_base, acceleration, top speed) from the AC's state.
+    lifted::Context turn_ctx = pitch_ctx;
+    const float top = 1.0f;
+    std::memcpy(&turn_ctx.f[13], &top, sizeof top);
+    it = g_overrides.find(0x00140AF8u);
+    if (it != g_overrides.end()) it->second(turn_ctx);
 }
 
 namespace ac2 {
@@ -726,6 +739,37 @@ void TestControllerLayoutsAndClassicAnalog() {
     write_actions(1u, custom);
     EXPECT(run_pad_frame(1u, 0x00109B78u, combo) ==
            u16(Bit(kL2) | custom.forward | custom.turn_right | custom.look_up));
+
+    // Right stick travel sets the turn and look speed, on either player's AC.
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-5f; };
+    EXPECT(ac2::StickLookScale(0x80) == 0.0f && ac2::StickLookScale(0x80 + 0x1C) == 0.0f);
+    EXPECT(ac2::StickLookScale(0x80 + 0x1D) > 0.0f && ac2::StickLookScale(0x80 + 0x1D) < 0.02f);
+    EXPECT(ac2::StickLookScale(0xFF) == 1.0f && ac2::StickLookScale(0x00) == 1.0f);
+    EXPECT(near(ac2::StickLookScale(0x80 + 0x4A), 0.5f) && near(ac2::StickLookScale(0x80 - 0x4A), 0.5f));
+    WriteF32(kPitchTopSpeed, 0.027f);
+    ps2host::HostPadState half{};
+    half.sticks[0] = 0x80 + 0x4A;
+    half.sticks[1] = 0x80 - 0x4A;
+    for (const char* layout : {"classic_analog", "modern", "nexus"}) {
+        g_settings["controller_layout"] = layout;
+        EXPECT(run_pad_frame(1u, 0x00109B78u, half) == u16(custom.turn_right | custom.look_up));
+        EXPECT(near(g_seen_turn_top, 0.5f) && near(g_seen_pitch_top, 0.0135f));
+        EXPECT(ReadF32(kPitchTopSpeed) == 0.027f);
+        // Let go: the limit stays, as AC2 still acts on the button for a moment.
+        EXPECT(run_pad_frame(1u, 0x00109B78u, ps2host::HostPadState{}) == 0u);
+        EXPECT(near(g_seen_turn_top, 0.5f) && near(g_seen_pitch_top, 0.0135f));
+        run_pad_frame(1u, 0x00109B78u, combo);
+        EXPECT(g_seen_turn_top == 1.0f && g_seen_pitch_top == 0.027f);
+    }
+    // A turn or look button keeps full speed whatever the stick does, and Classic ignores the stick.
+    g_settings["controller_layout"] = "classic_analog";
+    half.buttons = u16(custom.turn_right | custom.look_up);
+    run_pad_frame(1u, 0x00109B78u, half);
+    EXPECT(g_seen_turn_top == 1.0f && g_seen_pitch_top == 0.027f);
+    half.buttons = 0;
+    g_settings["controller_layout"] = "classic";
+    run_pad_frame(1u, 0x00109B78u, half);
+    EXPECT(g_seen_turn_top == 1.0f && g_seen_pitch_top == 0.027f);
 
     // Reset settings so later tests see defaults.
     g_settings.erase("controller_layout");

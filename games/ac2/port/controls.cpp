@@ -45,6 +45,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -60,6 +61,7 @@ extern void F_00102AC8(lifted::Context& c);
 extern void F_001030A0(lifted::Context& c);
 extern void F_00138AB8(lifted::Context& c);
 extern void F_0013E9D0(lifted::Context& c);
+extern void F_00140AF8(lifted::Context& c);
 
 namespace ac2 {
 namespace {
@@ -68,6 +70,7 @@ constexpr u32 kMapScreenAddr = 0x00102AC8u;
 constexpr u32 kPauseMenuAddr = 0x001030A0u;
 constexpr u32 kAcInputUpdateAddr = 0x00138AB8u;
 constexpr u32 kAcPitchUpdateAddr = 0x0013E9D0u;
+constexpr u32 kAcTurnUpdateAddr = 0x00140AF8u;
 
 constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcStructStride = 0x38E0u;
@@ -83,6 +86,7 @@ constexpr u32 kAcStateTimerOffset = 0xCE4u;
 constexpr u16 kAcStateIdle = 0u;
 
 constexpr u32 kPitchConstantsAddr = 0x004299C8u;
+constexpr u32 kPitchMaxSpeedAddr = kPitchConstantsAddr + 0x0Cu;
 constexpr float kDefaultPitchMin = -1.1781f;  // -3*pi/8 (-67.5 deg)
 constexpr float kDefaultPitchMax = +1.1781f;  // +3*pi/8 (+67.5 deg)
 
@@ -109,6 +113,8 @@ constexpr u32 kRaVsMain = 0x00109B78u;
 // applies a 12.5% inner deadzone).
 constexpr int kStickCenter = 0x80;
 constexpr int kStickThreshold = 0x1C;
+// Travel that already gives full look speed: worn sticks stop short of 0x7F.
+constexpr int kStickFull = 0x78;
 // Trigger pull threshold (matches window_display.cpp's 25% travel threshold).
 constexpr u8 kTriggerThreshold = 64;
 
@@ -164,6 +170,24 @@ MouseWheelState g_wheel_state{};
 bool g_live_human_p0_active = false;
 float g_frame_mouse_dx = 0.0f;
 float g_frame_mouse_dy = 0.0f;
+
+// Right stick travel for the live player's AC, handed from F_00138AB8 to
+// F_0013E9D0 (pitch) and F_00140AF8 (turn) on the same call stack.
+struct StickLook {
+    float turn = 1.0f;
+    float pitch = 1.0f;
+};
+StickLook g_stick_look[kPorts];
+u32 g_stick_look_ac = 0;
+StickLook g_stick_look_now;
+
+// AC2 still acts on a button just after its release, so a released stick keeps
+// its last scale: back at 1 at once, the turn would speed up as it ends.
+void UpdateLookScale(float& scale, bool button_held, u8 axis) {
+    const float stick = StickLookScale(axis);
+    if (button_held) scale = 1.0f;
+    else if (stick > 0.0f) scale = stick;
+}
 
 float ReadF32(ps2host::Memory& mem, u32 addr) {
     const u32 bits = u32(mem.Read(addr, 4));
@@ -414,19 +438,22 @@ void AcInputUpdateOverride(lifted::Context& c) {
     // Controller layout translation: Modern and AC4 / Nexus replace controller
     // buttons with a fixed preset + twin-stick; Classic + Analog keeps AC2's in-game Key
     // Assign buttons intact and layers twin-stick move/look on top.
+    u16 stick_buttons = 0;
+    ps2host::HostPadState sticks{};
     const ControllerLayout layout = ActiveControllerLayout();
     if (layout != ControllerLayout::kClassic) {
         const CapturedPad& cap = g_captured[player];
         if (cap.valid && frame >= cap.frame && (frame - cap.frame) <= 2u) {
+            // The sticks go in last, so a held turn/look button keeps full speed.
+            ps2host::HostPadState pad = cap.state;
+            std::fill(std::begin(pad.sticks), std::end(pad.sticks), u8(kStickCenter));
             if (layout == ControllerLayout::kModern) {
-                buttons = u16((buttons & ~cap.state.buttons) |
-                              MapModernController(cap.state, actions, InvertLookYEnabled()));
+                buttons = u16((buttons & ~pad.buttons) | MapModernController(pad, actions, InvertLookYEnabled()));
             } else if (layout == ControllerLayout::kNexus) {
-                buttons = u16((buttons & ~cap.state.buttons) |
-                              MapNexusController(cap.state, actions, InvertLookYEnabled()));
-            } else {
-                buttons |= MapControllerSticks(cap.state, actions, InvertLookYEnabled());
+                buttons = u16((buttons & ~pad.buttons) | MapNexusController(pad, actions, InvertLookYEnabled()));
             }
+            sticks = cap.state;
+            stick_buttons = MapControllerSticks(sticks, actions, InvertLookYEnabled());
         }
     }
 
@@ -467,12 +494,30 @@ void AcInputUpdateOverride(lifted::Context& c) {
         }
     }
 
-    c.r[5] = u64(buttons);
+    g_stick_look_ac = ac_base;
+    StickLook& look = g_stick_look[player];
+    UpdateLookScale(look.turn, (buttons & (actions.turn_left | actions.turn_right)) != 0, sticks.sticks[0]);
+    UpdateLookScale(look.pitch, (buttons & (actions.look_up | actions.look_down)) != 0, sticks.sticks[1]);
+    g_stick_look_now = look;
+    c.r[5] = u64(buttons | stick_buttons);
     g_live_human_p0_active = live_p0;
     F_00138AB8(c);
     g_live_human_p0_active = false;
+    g_stick_look_ac = 0;
     g_frame_mouse_dx = 0.0f;
     g_frame_mouse_dy = 0.0f;
+}
+
+/* Hook on F_00140AF8(ac, f12 = acceleration, f13 = top speed): every AC state
+   turns through it, so the right stick's travel scales the top speed here. */
+void AcTurnOverride(lifted::Context& c) {
+    if (u32(c.r[4]) == g_stick_look_ac && g_stick_look_now.turn < 1.0f) {
+        float top = 0.0f;
+        std::memcpy(&top, &c.f[13], sizeof top);
+        top *= g_stick_look_now.turn;
+        std::memcpy(&c.f[13], &top, sizeof top);
+    }
+    F_00140AF8(c);
 }
 
 /* Hook on F_0013E9D0(ac): runs inside F_00138AB8 after digital pitch update
@@ -481,12 +526,20 @@ void AcInputUpdateOverride(lifted::Context& c) {
    3rd-person camera orbit vector (+0x10). */
 void AcPitchAndMouseCameraOverride(lifted::Context& c) {
     const u32 ac_base = u32(c.r[4]);
-    F_0013E9D0(c);
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    if (ac_base == g_stick_look_ac && g_stick_look_now.pitch < 1.0f) {
+        // The game reads its top pitch speed from this constant, shared by all ACs.
+        const float top = ReadF32(mem, kPitchMaxSpeedAddr);
+        WriteF32(mem, kPitchMaxSpeedAddr, top * g_stick_look_now.pitch);
+        F_0013E9D0(c);
+        WriteF32(mem, kPitchMaxSpeedAddr, top);
+    } else {
+        F_0013E9D0(c);
+    }
 
     if (!g_live_human_p0_active || ac_base != kAcArrayBase) return;
     if (g_frame_mouse_dx == 0.0f && g_frame_mouse_dy == 0.0f) return;
 
-    ps2host::Memory& mem = ps2host::GuestMemory();
     float pitch_min = ReadF32(mem, kPitchConstantsAddr + 0x10u);
     float pitch_max = ReadF32(mem, kPitchConstantsAddr + 0x14u);
     if (!(pitch_min < 0.0f && pitch_max > 0.0f && pitch_min >= -kPi && pitch_max <= kPi)) {
@@ -764,6 +817,12 @@ u16 MapNativeMouseButtons(u32 effective_buttons, float wheel, MouseWheelState& w
     return out;
 }
 
+float StickLookScale(u8 axis) {
+    const int travel = std::abs(int(axis) - kStickCenter);
+    if (travel <= kStickThreshold) return 0.0f;
+    return std::min(1.0f, float(travel - kStickThreshold) / float(kStickFull - kStickThreshold));
+}
+
 u16 MapControllerSticks(const ps2host::HostPadState& raw, const ActionMasks& a, bool invert_look_y) {
     u16 out = 0;
 
@@ -865,6 +924,7 @@ void RegisterControlOverrides() {
                       "AC2 native keyboard, mouse buttons, and controller layouts");
     ps2host::Override(kAcPitchUpdateAddr, AcPitchAndMouseCameraOverride,
                       "AC2 native raw mouse camera yaw/pitch control");
+    ps2host::Override(kAcTurnUpdateAddr, AcTurnOverride, "AC2 analog right stick turn speed");
 
     ps2host::PortOption layout;
     layout.page = "CONTROLS";

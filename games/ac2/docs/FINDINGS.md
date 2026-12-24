@@ -92,6 +92,12 @@ enters through `F_00138AB8(player, buttons)`.
   sticks or digital buttons, and rotates `cam->prev_eye` around
   `prev_target - (0, height_off, 0)` by `(dyaw, dpitch)` in mode 0 so AC2 keeps
   its translational smoothing and wall raycast with zero angular lag.
+- Analog right stick (`port/controls.cpp`): AC2 only reads turn/look as buttons,
+  so the stick still holds those buttons and its travel scales the top speed they
+  build up to: `f13` of `F_00140AF8(ac, acceleration, top speed)`, which every AC
+  state turns through, and the pitch top speed at `0x004299D4` (0.027 rad/frame,
+  shared by all ACs, so only changed around the player's own `F_0013E9D0`).
+  Full travel is AC2's own top speed. Movement (left stick) stays 8-way on/off.
 - Post-battle / mission-ending states (`0x002B67D0 + 0x11D` in `{3, 4, 5}`):
   `F_00108338` and `F_00109300` keep calling `F_00138AB8` with zeroed gameplay
   buttons (`0x0010897C..0x0010898C`) while `F_0012B600` (`0x0012B9C4..0x0012BBA4`)
