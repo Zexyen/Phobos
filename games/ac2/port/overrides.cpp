@@ -33,6 +33,7 @@
 #include "ps2host/settings.h"
 #include "ps2host/texture_pack.h"
 
+extern void F_00260360(lifted::Context& c);
 extern void F_0026B320(lifted::Context& c);
 
 namespace {
@@ -72,10 +73,27 @@ void FmvFieldKickOverride(lifted::Context& c) {
     F_0026B320(c);
 }
 
+/* The OPTION screen (0x00260360) stops BGM VOLUME at 1, which is still about
+   5% of full scale for the streamed music. Pressing left at 1 now goes to 0,
+   which the game's own volume maths turns into silence (#104). */
+void OptionScreenOverride(lifted::Context& c) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const u32 gp = u32(c.r[28]);
+    const u32 menu = u32(mem.Read(gp + 0xFFFFBCACu, 4));
+    const u32 bgm_volume = u32(mem.Read(gp + 0xFFFFBB38u, 4)) + 0x201u;
+    const bool left_at_one = mem.Read(bgm_volume, 1) == 1 && (mem.Read(0x003F8630u, 4) & 0x80) != 0 &&
+                             mem.Read(menu + 0x3u, 1) == 0 && mem.Read(menu + 0x4325u, 1) == 0;  // not closing, no sub-screen
+    F_00260360(c);
+    if (!left_at_one || mem.Read(bgm_volume, 1) != 1) return;
+    const u32 row = u32(mem.Read(menu + 0x4322u, 2));  // from 1; the item ids follow it
+    if (mem.Read(menu + 0x4326u + row, 1) == 8) mem.Write(bgm_volume, 0, 1);  // 8 = BGM VOLUME
+}
+
 }  // namespace
 
 void RegisterGameOverrides() {
     ps2host::Override(0x0026B320u, FmvFieldKickOverride, "AC2 FMV: both fields from the same lines (no shake)");
+    ps2host::Override(0x00260360u, OptionScreenOverride, "AC2 options: BGM VOLUME goes down to 0");
 
     // Native MPEG-2 video HLE for AC2's Sony PS2 SDK 1.6 libmpeg (mpegstr):
     // AC2 keeps its own lifted sceMpegDemuxPssRing (0x0028DF48) + callbacks to
