@@ -61,6 +61,10 @@ float MouseRadiansPerPixel(int sensitivity_percent);
 MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, float pitch_max, float dx, float dy,
                                      float rad_per_px, bool invert_y);
 
+/* One frame of an AC turning by `lead` radians from speed `vel` (updated), within
+   its acceleration and top speed, without overshooting. */
+float FollowStep(float lead, float& vel, float accel, float top);
+
 /* Returns whether mouse camera movement may reset AC2's per-state frame
    counter (ac + 0xCE4). Only safe while standing idle (state 0, where
    F_0013B938 uses it as a 30 s idle timeout); active states use it to gate

@@ -90,6 +90,13 @@ void F_00140D18(lifted::Context& c) {
 }
 void F_00140AF8(lifted::Context& c) { std::memcpy(&g_seen_turn_top, &c.f[13], sizeof g_seen_turn_top); }
 
+float g_seen_camera[2] = {};  // AC yaw and pitch F_00154630 read
+void F_00154630(lifted::Context&) {
+    g_seen_camera[0] = ReadF32(0x002BB8F0u + 0x64u);
+    g_seen_camera[1] = ReadF32(0x002BB8F0u + 0x30u);
+}
+
+float g_turn_accel = 0.0f, g_turn_top = 1.0f;  // what the AC's state gives F_00140AF8
 void F_00138AB8(lifted::Context& c) {
     g_last_f00138ab8_buttons = u16(c.r[5]);
     // Mirror AC2's real call chain: F_00138AB8 calls F_0013E9D0(ac_base).
@@ -104,7 +111,8 @@ void F_00138AB8(lifted::Context& c) {
     // ... then F_00140AF8(ac_base, acceleration, top speed) from the AC's state.
     lifted::Context turn_ctx = pitch_ctx;
     const float top = 1.0f;
-    std::memcpy(&turn_ctx.f[13], &top, sizeof top);
+    std::memcpy(&turn_ctx.f[12], &g_turn_accel, sizeof g_turn_accel);
+    std::memcpy(&turn_ctx.f[13], &g_turn_top, sizeof g_turn_top);
     it = g_overrides.find(0x00140AF8u);
     if (it != g_overrides.end()) it->second(turn_ctx);
     // ... and F_00140D18(ac_base, world acceleration, top speed): forward at yaw 0.
@@ -115,6 +123,10 @@ void F_00138AB8(lifted::Context& c) {
     std::memcpy(&move_ctx.f[12], &top, sizeof top);
     it = g_overrides.find(0x00140D18u);
     if (it != g_overrides.end()) it->second(move_ctx);
+    // ... and last F_00154630(camera, ...).
+    lifted::Context cam_ctx = c;
+    it = g_overrides.find(0x00154630u);
+    if (it != g_overrides.end()) it->second(cam_ctx);
 }
 
 namespace ac2 {
@@ -273,6 +285,83 @@ void TestMouseCameraPreservesActiveStateTimer() {
         EXPECT(u32(g_mem.Read(kAc0 + 0xCE4u, 4)) == timer_before);
     }
     EXPECT(g_f0013e9d0_calls > 0);
+}
+
+void TestMouseFreeCamera() {
+    constexpr u32 kAc0 = 0x002BB8F0u, kYaw = kAc0 + 0x64u, kPitch = kAc0 + 0x30u;
+    constexpr u32 kPitchConsts = 0x004299C8u;
+    constexpr u16 kRight = 0x0020u, kLeft = 0x0080u;
+    constexpr float kTop = 0.017f, kAccel = 0.002f, kPitchTop = 0.027f;
+    auto near = [](float a, float b) { return std::fabs(a - b) < 1e-4f; };
+    auto run_frame = [&](float dx, float dy, u16 buttons = 0u) {
+        ++g_frame;
+        g_mouse.dx = dx;
+        g_mouse.dy = dy;
+        lifted::Context c{};
+        c.r[5] = buttons;
+        c.r[31] = 0x001089DCu;  // kRaSingleMain
+        g_overrides.at(0x00138AB8u)(c);
+    };
+
+    // Runs after TestMouseCameraPreservesActiveStateTimer: live mission, mouse captured.
+    g_settings["mouse_free_camera"] = "on";
+    g_turn_accel = kAccel;
+    g_turn_top = kTop;
+    g_mem.Write(kAc0 + 0x734u, kLeft, 2);
+    g_mem.Write(kAc0 + 0x736u, kRight, 2);
+    WriteF32(kPitchConsts + 0x04u, 0.003f);
+    WriteF32(kPitchTopSpeed, kPitchTop);
+    WriteF32(kYaw, 0.0f);
+    WriteF32(kPitch, 0.0f);
+    WriteF32(kAc0 + 0xA8u, 0.0f);
+
+    // A flick moves the camera at once; the AC follows within its own limits.
+    run_frame(200.0f, -100.0f);  // 0.5 rad right, 0.25 rad up
+    EXPECT(near(g_seen_camera[0], 0.5f) && near(g_seen_camera[1], 0.25f));
+    int frames = 0;
+    for (float yaw = ReadF32(kYaw), pitch = ReadF32(kPitch); frames < 200 && yaw < 0.4999f; ++frames) {
+        run_frame(0.0f, 0.0f);
+        const float now = ReadF32(kYaw), now_pitch = ReadF32(kPitch);
+        EXPECT(now >= yaw && now - yaw <= kTop + 1e-5f && now <= 0.5001f);
+        EXPECT(now_pitch >= pitch && now_pitch - pitch <= kPitchTop + 1e-5f && now_pitch <= 0.2501f);
+        if (now < 0.45f) EXPECT((g_last_f00138ab8_buttons & kRight) != 0);
+        EXPECT(near(g_seen_camera[0], 0.5f) && near(g_seen_camera[1], 0.25f));
+        yaw = now;
+        pitch = now_pitch;
+    }
+    EXPECT(frames >= 29 && frames < 60);  // 0.5 rad at 0.017 rad/frame, plus speeding up and braking
+    EXPECT(near(ReadF32(kPitch), 0.25f));
+    g_seen_turn_top = -1.0f;
+    run_frame(0.0f, 0.0f);
+    EXPECT((g_last_f00138ab8_buttons & (kLeft | kRight)) == 0);
+    // AC2's own turn would still act on the released button and overshoot.
+    EXPECT(g_seen_turn_top == -1.0f && near(ReadF32(kYaw), 0.5f));
+
+    // The camera stops 90 degrees ahead, the other way too.
+    run_frame(-4000.0f, 0.0f);
+    EXPECT(near(g_seen_camera[0], 0.5f - 1.570796f));
+    run_frame(0.0f, 0.0f);
+    EXPECT((g_last_f00138ab8_buttons & kLeft) != 0);
+
+    // A held turn button is AC2's own turn: the port adds nothing.
+    const float before = ReadF32(kYaw);
+    run_frame(0.0f, 0.0f, kRight);
+    EXPECT((g_last_f00138ab8_buttons & kLeft) == 0 && ReadF32(kYaw) == before);
+
+    // Centering the camera drops the pitch lead.
+    run_frame(0.0f, -100.0f);
+    EXPECT(g_seen_camera[1] > ReadF32(kPitch) + 0.1f);
+    g_mem.Write(kAc0 + 0x24u, 27u, 4);
+    run_frame(0.0f, 0.0f);
+    EXPECT(g_seen_camera[1] == ReadF32(kPitch));
+    g_mem.Write(kAc0 + 0x24u, 0u, 4);
+
+    // Turned off, the camera is back on the AC.
+    g_settings.erase("mouse_free_camera");
+    run_frame(0.0f, 0.0f);
+    EXPECT(g_seen_camera[0] == ReadF32(kYaw));
+    g_turn_accel = 0.0f;
+    g_turn_top = 1.0f;
 }
 
 void TestShouldUseMissionKeyboardMode() {
@@ -831,6 +920,7 @@ void TestControllerLayoutsAndClassicAnalog() {
 int main() {
     TestShouldResetStateTimer();
     TestMouseCameraPreservesActiveStateTimer();
+    TestMouseFreeCamera();
     TestShouldUseMissionKeyboardMode();
     TestArenaDefeatEnablesMenuKeys();
     TestPauseMenuSelectAndAbortKeys();

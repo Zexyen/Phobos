@@ -96,6 +96,13 @@ enters through `F_00138AB8(player, buttons)`.
   sticks or digital buttons, and rotates `cam->prev_eye` around
   `prev_target - (0, height_off, 0)` by `(dyaw, dpitch)` in mode 0 so AC2 keeps
   its translational smoothing and wall raycast with zero angular lag.
+- Mouse free camera (`port/controls.cpp`, off by default): the mouse moves only the
+  camera, up to 90 degrees ahead of the AC. The lead is added to `ac->yaw` and
+  `ac->pitch` only while `F_00154630` runs. The port holds AC2's turn button so the
+  AC enters its own turn states, and replaces `F_00140AF8`'s step to stop on the
+  target; AC2 acts on that button for a few frames after its release. Lock-on
+  (`F_001396B8`) and the FCS box (`F_00159788`) use the AC's own angles, so the box
+  shows where the AC really aims while it catches up. Forward stays the AC's forward.
 - Analog right stick (`port/controls.cpp`): AC2 only reads turn/look as buttons,
   so the stick still holds those buttons and its travel scales the top speed they
   build up to: `f13` of `F_00140AF8(ac, acceleration, top speed)`, which every AC
