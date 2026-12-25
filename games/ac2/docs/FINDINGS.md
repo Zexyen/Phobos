@@ -30,6 +30,10 @@ The port runs its own version of all four (`port/sound`).
   CRI ADX. They stream by LSN into a 64 KiB ring on core 1's sound-data
   input. The rate in the header is ignored: ADS0019 is 44.1 kHz and would
   play 8.8% fast, as on the console.
+- MASTER and BGM VOLUME are bytes at `+0x200` / `+0x201` of the player's
+  config (0x003B8C80, stride 0x290, saved with the game). The OPTION screen
+  (0x00260360) stops both at 1; the port lets BGM VOLUME go to 0. Briefing
+  voices ignore it (always 0x5000).
 - Movie audio is sdr (RPC 0x80000701) on core 0. The movie player busy-polls
   BlockTransStatus (0x8100) for its position.
 - In the IOP interpreter, MIDI BGM ran 1.9% slow (the hard timer dropped
