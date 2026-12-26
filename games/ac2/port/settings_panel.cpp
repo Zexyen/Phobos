@@ -1034,6 +1034,7 @@ std::string CurrentSettingValue(const CatalogRow& r, bool launcher_mode) {
     if (k == "update_check") return NormalizeBool(ps2host::SettingOn("update_check", true));
     if (k == "invert_look_y") return NormalizeBool(ps2host::SettingOn("invert_look_y", false));
     if (k == "mouse_look") return NormalizeBool(ps2host::SettingOn("mouse_look", true));
+    if (k == "mouse_free_camera") return NormalizeBool(ps2host::SettingOn("mouse_free_camera", false));
     if (k == "invert_mouse_y") return NormalizeBool(ps2host::SettingOn("invert_mouse_y", false));
     if (r.kind == SettingKind::kKey) {
         std::string ctx;
@@ -1126,7 +1127,8 @@ void ApplySetting(const CatalogRow& r, const std::string& v, bool launcher_mode)
         ps2host::SetSettingOn("mouse_look", on);
         if (!launcher_mode && !on) ReleaseMouseCapture();
     } else if (k == "fps_counter" || k == "fps_detail" || k == "refresh_lock" ||
-               k == "update_check" || k == "invert_look_y" || k == "invert_mouse_y") {
+               k == "update_check" || k == "invert_look_y" || k == "invert_mouse_y" ||
+               k == "mouse_free_camera") {
         ps2host::SetSettingOn(k, IsOnValue(v));
     } else {
         ps2host::SetSetting(k, v);

@@ -436,6 +436,21 @@
      "help": "Native raw mouse camera in missions and the arena: moves AC yaw and pitch directly (not emulated), LMB fires, RMB blade/event, wheel swaps weapon, MMB centers camera. Releases cursor in menus and pause."
     },
     {
+     "key": "mouse_free_camera",
+     "label": "Mouse free camera",
+     "kind": "choice",
+     "values": [
+      "off",
+      "on"
+     ],
+     "labels": [
+      "Off",
+      "On"
+     ],
+     "default": "off",
+     "help": "With mouse camera on, the mouse moves only the camera. The AC and its lock-on box catch up at the AC's own turn speed."
+    },
+    {
      "key": "mouse_sensitivity",
      "label": "Mouse sensitivity",
      "kind": "slider",

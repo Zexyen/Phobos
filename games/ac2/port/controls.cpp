@@ -36,6 +36,11 @@
  * rotates cam->prev_eye around the camera pivot by (dyaw, dpitch) in mode 0 so
  * AC2 keeps its translational follow weight and wall raycast with zero angular
  * lag.
+ *
+ * With "mouse free camera" on, the mouse only moves the camera: how far it leads
+ * the AC is kept here and added to the angles F_00154630 reads. The AC follows
+ * through AC2's own turn states, at the acceleration and top speed they give
+ * F_00140AF8, and in pitch at the speeds F_0013E9D0 uses.
  */
 
 #include "controls.h"
@@ -63,6 +68,7 @@ extern void F_00138AB8(lifted::Context& c);
 extern void F_0013E9D0(lifted::Context& c);
 extern void F_00140AF8(lifted::Context& c);
 extern void F_00140D18(lifted::Context& c);
+extern void F_00154630(lifted::Context& c);
 
 namespace ac2 {
 namespace {
@@ -73,6 +79,7 @@ constexpr u32 kAcInputUpdateAddr = 0x00138AB8u;
 constexpr u32 kAcPitchUpdateAddr = 0x0013E9D0u;
 constexpr u32 kAcTurnUpdateAddr = 0x00140AF8u;
 constexpr u32 kAcMoveUpdateAddr = 0x00140D18u;
+constexpr u32 kCameraUpdateAddr = 0x00154630u;
 
 constexpr u32 kAcArrayBase = 0x002BB8F0u;
 constexpr u32 kAcStructStride = 0x38E0u;
@@ -88,6 +95,7 @@ constexpr u32 kAcStateTimerOffset = 0xCE4u;
 constexpr u16 kAcStateIdle = 0u;
 
 constexpr u32 kPitchConstantsAddr = 0x004299C8u;
+constexpr u32 kPitchAccelAddr = kPitchConstantsAddr + 0x04u;
 constexpr u32 kPitchMaxSpeedAddr = kPitchConstantsAddr + 0x0Cu;
 constexpr float kDefaultPitchMin = -1.1781f;  // -3*pi/8 (-67.5 deg)
 constexpr float kDefaultPitchMax = +1.1781f;  // +3*pi/8 (+67.5 deg)
@@ -95,6 +103,7 @@ constexpr float kDefaultPitchMax = +1.1781f;  // +3*pi/8 (+67.5 deg)
 constexpr u32 kCameraArrayBase = 0x002B6080u;
 constexpr u32 kCameraStride = 0x100u;
 constexpr u32 kCameraModeOffset = 0x00u;
+constexpr u32 kCameraPlayerOffset = 0x02u;
 constexpr u32 kCameraFrameCountOffset = 0x08u;
 constexpr u32 kCameraPrevEyeOffset = 0x10u;
 constexpr u32 kCameraPrevTargetOffset = 0x30u;
@@ -126,6 +135,11 @@ constexpr float kPi = 3.14159265358979323846f;
 constexpr float kTwoPi = 6.28318530717958647692f;
 // At 100% sensitivity: ~0.143 deg/px (~2513 px per 360 deg, ~3.1 in at 800 DPI).
 constexpr float kBaseMouseRadPerPx = 0.0025f;
+
+// How far the free camera may turn ahead of the AC, and the lead that is worth
+// a turn step (~0.1 deg).
+constexpr float kFreeCameraMaxLead = kPi / 2.0f;
+constexpr float kFreeCameraTurnLead = 0.002f;
 
 constexpr int kMouseSensMin = 10;
 constexpr int kMouseSensMax = 200;
@@ -187,6 +201,19 @@ StickLook g_stick_look_now;
 StickMove g_stick_move[kPorts];
 StickMove g_stick_move_now;
 
+// Free camera (player 0): how far the camera leads the AC. `active` only holds
+// inside F_00138AB8; a held turn or look button moves AC and camera together.
+struct FreeCamera {
+    float yaw = 0.0f;
+    float pitch = 0.0f;
+    float pitch_vel = 0.0f;
+    bool active = false;
+    bool turn_held = false;
+    bool look_held = false;
+    bool following = false;  // the last turn was the port's, not the player's
+};
+FreeCamera g_free_camera;
+
 // AC2 still acts on a button just after its release, so a released stick keeps
 // its last scale: back at 1 at once, the turn would speed up as it ends.
 void UpdateLookScale(float& scale, bool button_held, u8 axis) {
@@ -224,6 +251,7 @@ ControllerLayout ActiveControllerLayout() {
 }
 bool InvertLookYEnabled() { return ps2host::SettingOn("invert_look_y", false); }
 bool MouseLookEnabled() { return ps2host::SettingOn("mouse_look", true); }
+bool MouseFreeCameraEnabled() { return ps2host::SettingOn("mouse_free_camera", false); }
 bool InvertMouseYEnabled() { return ps2host::SettingOn("invert_mouse_y", false); }
 
 int MouseSensitivityPercent() {
@@ -433,6 +461,11 @@ void AcInputUpdateOverride(lifted::Context& c) {
         }
     }
 
+    const bool free_camera = controllable && player == 0 && MouseLookEnabled() && MouseFreeCameraEnabled();
+    if (player == 0 && (!free_camera || mem.Read(cam_base + kCameraFrameCountOffset, 4) == 0u)) {
+        g_free_camera = FreeCamera{};
+    }
+
     if (!human || input_locked || mission_ending || ps2host::PcMenuOpen() || ps2host::hud::EditorOn()) {
         F_00138AB8(c);
         return;
@@ -511,18 +544,49 @@ void AcInputUpdateOverride(lifted::Context& c) {
     if (buttons & (actions.forward | actions.back | actions.strafe_left | actions.strafe_right)) move = StickMove{};
     else if (stick_move.scale > 0.0f) move = stick_move;
     g_stick_move_now = move;
-    c.r[5] = u64(buttons | stick_buttons);
+    buttons |= stick_buttons;
+    if (free_camera) {
+        g_free_camera.active = true;
+        g_free_camera.turn_held = (buttons & (actions.turn_left | actions.turn_right)) != 0;
+        g_free_camera.look_held = (buttons & (actions.look_up | actions.look_down)) != 0;
+        // AC2 only turns (and plays the turn animation) for a held turn button.
+        if (g_free_camera.turn_held) g_free_camera.following = false;
+        if (!g_free_camera.turn_held && std::fabs(g_free_camera.yaw) > kFreeCameraTurnLead) {
+            buttons |= g_free_camera.yaw > 0.0f ? actions.turn_right : actions.turn_left;
+        }
+    }
+    c.r[5] = u64(buttons);
     g_live_human_p0_active = live_p0;
     F_00138AB8(c);
     g_live_human_p0_active = false;
+    g_free_camera.active = false;
     g_stick_look_ac = 0;
     g_frame_mouse_dx = 0.0f;
     g_frame_mouse_dy = 0.0f;
 }
 
 /* Hook on F_00140AF8(ac, f12 = acceleration, f13 = top speed): every AC state
-   turns through it, so the right stick's travel scales the top speed here. */
+   turns through it, so the right stick's travel scales the top speed here, and
+   the AC follows the free camera here. */
 void AcTurnOverride(lifted::Context& c) {
+    FreeCamera& cam = g_free_camera;
+    // Also once caught up: AC2 still acts on the port's turn button for a few frames.
+    if (cam.active && !cam.turn_held && (cam.yaw != 0.0f || cam.following) && u32(c.r[4]) == kAcArrayBase) {
+        cam.following = true;
+        ps2host::Memory& mem = ps2host::GuestMemory();
+        const u32 ac_base = u32(c.r[4]);
+        float accel = 0.0f, top = 0.0f;
+        std::memcpy(&accel, &c.f[12], sizeof accel);
+        std::memcpy(&top, &c.f[13], sizeof top);
+        const u64 turning = cam.yaw == 0.0f ? 0u : cam.yaw > 0.0f ? 1u : ~u64(0);  // what AC2 returns for a held button
+        float vel = ReadF32(mem, ac_base + kAcYawVelOffset);
+        const float step = FollowStep(cam.yaw, vel, accel, top);
+        WriteF32(mem, ac_base + kAcYawOffset, ReadF32(mem, ac_base + kAcYawOffset) + step);
+        WriteF32(mem, ac_base + kAcYawVelOffset, vel);
+        cam.yaw -= step;
+        c.r[2] = turning;
+        return;
+    }
     if (u32(c.r[4]) == g_stick_look_ac && g_stick_look_now.turn < 1.0f) {
         float top = 0.0f;
         std::memcpy(&top, &c.f[13], sizeof top);
@@ -579,7 +643,8 @@ void AcPitchAndMouseCameraOverride(lifted::Context& c) {
     }
 
     if (!g_live_human_p0_active || ac_base != kAcArrayBase) return;
-    if (g_frame_mouse_dx == 0.0f && g_frame_mouse_dy == 0.0f) return;
+    FreeCamera& cam = g_free_camera;
+    if (!cam.active && g_frame_mouse_dx == 0.0f && g_frame_mouse_dy == 0.0f) return;
 
     float pitch_min = ReadF32(mem, kPitchConstantsAddr + 0x10u);
     float pitch_max = ReadF32(mem, kPitchConstantsAddr + 0x14u);
@@ -588,17 +653,39 @@ void AcPitchAndMouseCameraOverride(lifted::Context& c) {
         pitch_max = kDefaultPitchMax;
     }
 
-    const float old_yaw = ReadF32(mem, ac_base + kAcYawOffset);
-    const float old_pitch = ReadF32(mem, ac_base + kAcPitchOffset);
+    const float ac_yaw = ReadF32(mem, ac_base + kAcYawOffset);
+    const float ac_pitch = ReadF32(mem, ac_base + kAcPitchOffset);
+    // Centering the camera (AC2 holds this timer meanwhile) drops the pitch lead.
+    if (cam.active && g_frame_mouse_dy == 0.0f && s32(mem.Read(ac_base + kAcPitchLockTimerOffset, 4)) > 0) {
+        cam.pitch = 0.0f;
+        cam.pitch_vel = 0.0f;
+    }
+    const float old_yaw = ac_yaw + cam.yaw;
+    const float old_pitch = ac_pitch + cam.pitch;
     const float rad_per_px = MouseRadiansPerPixel(MouseSensitivityPercent());
-    const MouseCameraDelta delta = ApplyMouseLookDelta(old_yaw, old_pitch, pitch_min, pitch_max, g_frame_mouse_dx,
+    MouseCameraDelta delta = ApplyMouseLookDelta(old_yaw, old_pitch, pitch_min, pitch_max, g_frame_mouse_dx,
                                                        g_frame_mouse_dy, rad_per_px, InvertMouseYEnabled());
 
-    if (delta.dyaw != 0.0f) {
+    if (cam.active) {
+        const float lead = std::clamp(cam.yaw + delta.dyaw, -kFreeCameraMaxLead, kFreeCameraMaxLead);
+        delta.dyaw = lead - cam.yaw;
+        cam.yaw = lead;
+        cam.pitch = delta.pitch - ac_pitch;
+        if (delta.dpitch != 0.0f) mem.Write(ac_base + kAcPitchLockTimerOffset, 0u, 4);
+        if (cam.look_held) {
+            cam.pitch_vel = 0.0f;
+        } else if (cam.pitch != 0.0f) {
+            const float step = FollowStep(cam.pitch, cam.pitch_vel, ReadF32(mem, kPitchAccelAddr),
+                                          ReadF32(mem, kPitchMaxSpeedAddr));
+            WriteF32(mem, ac_base + kAcPitchOffset, std::clamp(ac_pitch + step, pitch_min, pitch_max));
+            WriteF32(mem, ac_base + kAcPitchVelOffset, 0.0f);
+            cam.pitch -= step;
+        }
+    } else if (delta.dyaw != 0.0f) {
         WriteF32(mem, ac_base + kAcYawOffset, delta.yaw);
         WriteF32(mem, ac_base + kAcYawVelOffset, 0.0f);
     }
-    if (delta.dpitch != 0.0f) {
+    if (!cam.active && delta.dpitch != 0.0f) {
         WriteF32(mem, ac_base + kAcPitchOffset, delta.pitch);
         WriteF32(mem, ac_base + kAcPitchVelOffset, 0.0f);
         mem.Write(ac_base + kAcPitchLockTimerOffset, 0u, 4);
@@ -634,6 +721,26 @@ void AcPitchAndMouseCameraOverride(lifted::Context& c) {
     }
 }
 
+/* Hook on F_00154630(camera, ...): the camera reads its angles from the AC
+   struct, so the free camera's lead is only there while it does. */
+void CameraUpdateOverride(lifted::Context& c) {
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    const FreeCamera& cam = g_free_camera;
+    if (u32(c.r[4]) != 0u || (cam.yaw == 0.0f && cam.pitch == 0.0f) ||
+        mem.Read(kCameraArrayBase + kCameraModeOffset, 1) > 1u ||
+        mem.Read(kCameraArrayBase + kCameraPlayerOffset, 1) != 0u) {
+        F_00154630(c);
+        return;
+    }
+    const float yaw = ReadF32(mem, kAcArrayBase + kAcYawOffset);
+    const float pitch = ReadF32(mem, kAcArrayBase + kAcPitchOffset);
+    WriteF32(mem, kAcArrayBase + kAcYawOffset, WrapAnglePi(yaw + cam.yaw));
+    WriteF32(mem, kAcArrayBase + kAcPitchOffset, pitch + cam.pitch);
+    F_00154630(c);
+    WriteF32(mem, kAcArrayBase + kAcYawOffset, yaw);
+    WriteF32(mem, kAcArrayBase + kAcPitchOffset, pitch);
+}
+
 }  // namespace
 
 float WrapAnglePi(float angle) {
@@ -660,6 +767,17 @@ MouseCameraDelta ApplyMouseLookDelta(float yaw, float pitch, float pitch_min, fl
     out.dyaw = dyaw;
     out.dpitch = new_pitch - pitch;
     return out;
+}
+
+float FollowStep(float lead, float& vel, float accel, float top) {
+    // The fastest speed that can still brake to a stop on the target.
+    const float want = std::copysign(std::min(top, std::sqrt(2.0f * accel * std::fabs(lead))), lead);
+    vel += std::clamp(want - vel, -accel, accel);
+    if (vel * lead > 0.0f && std::fabs(vel) >= std::fabs(lead)) {
+        vel = 0.0f;
+        return lead;
+    }
+    return vel;
 }
 
 bool ShouldResetStateTimerOnMouseLook(u16 ac_state) { return ac_state == kAcStateIdle; }
@@ -982,6 +1100,7 @@ void RegisterControlOverrides() {
     ps2host::Override(kAcPitchUpdateAddr, AcPitchAndMouseCameraOverride,
                       "AC2 native raw mouse camera yaw/pitch control");
     ps2host::Override(kAcTurnUpdateAddr, AcTurnOverride, "AC2 analog right stick turn speed");
+    ps2host::Override(kCameraUpdateAddr, CameraUpdateOverride, "AC2 mouse free camera");
     ps2host::Override(kAcMoveUpdateAddr, AcMoveOverride, "AC2 analog left stick movement");
 
     ps2host::PortOption layout;
@@ -1049,7 +1168,16 @@ void RegisterControlOverrides() {
     invert_mouse_y.now = [] { return InvertMouseYEnabled() ? 1 : 0; };
     invert_mouse_y.set = [](int i) { ps2host::SetSettingOn("invert_mouse_y", i == 1); };
 
-    ps2host::AddPortOptions({layout, invert_y, mouse_look, mouse_sens, invert_mouse_y});
+    ps2host::PortOption mouse_free_camera;
+    mouse_free_camera.page = "CONTROLS";
+    mouse_free_camera.name = "MOUSE FREE CAMERA";
+    mouse_free_camera.help =
+        "Mouse moves only the camera; the AC and its lock-on box catch up at the AC's own turn speed.";
+    mouse_free_camera.values = {"OFF", "ON"};
+    mouse_free_camera.now = [] { return MouseFreeCameraEnabled() ? 1 : 0; };
+    mouse_free_camera.set = [](int i) { ps2host::SetSettingOn("mouse_free_camera", i == 1); };
+
+    ps2host::AddPortOptions({layout, invert_y, mouse_look, mouse_free_camera, mouse_sens, invert_mouse_y});
 
     using namespace ps2host::bindings;
     PanelPage play_page;
