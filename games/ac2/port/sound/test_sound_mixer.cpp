@@ -99,6 +99,9 @@ struct CaptureSession {
     std::vector<s16> pcm;
 
     explicit CaptureSession(ac2::sound::mixer::Backend b) : backend(b) {
+        // Start on a whole second: compared runs must begin at the same point within a sample,
+        // or one can play a sample more and take its ticks a sample apart.
+        if (ps2host::VirtualClock()) ps2host::AdvanceClock(1'000'000'000ull - ps2host::ClockNs() % 1'000'000'000ull);
         ac2::sound::mixer::ResetForTest();
         // Reset emulated SPU2 cleanly too so both runs start from identical state.
         ps2host::iop::TheSpu2() = ps2host::iop::Spu2();
