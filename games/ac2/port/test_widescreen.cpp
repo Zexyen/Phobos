@@ -14,6 +14,8 @@
  *   - Edit Color Menu left-column panels (RGB header/body 40..316, 5th swatch
  *     264..316) and swatch bottom-right selection triangles/glows (up to x=320,
  *     y=198) all stay kLeft together instead of splitting to kCentre.
+ *   - Assembly's warnings, drawn as two tiles (308..564 and 564..616), stay
+ *     centred together, while other tiles from the same draw function don't.
  *
  * Build & run:
  *   clang++ -std=c++17 -Wall -Wextra -Werror \
@@ -51,6 +53,7 @@ constexpr u32 kAddrMenuWin3Slice = 0x001B57D0u;
 constexpr u32 kAddrMenuWinBorder = 0x001B6580u;
 constexpr u32 kAddrMenuWinAlt = 0x001B6ED8u;
 constexpr u32 kAddrMenuStringDraw = 0x001B9EE8u;
+constexpr u32 kAddrMenuTileDraw = 0x001BBAD8u;
 constexpr u32 kAddrMenuAcDraw = 0x001DFCB0u;
 constexpr u32 kAddrArenaRankDraw = 0x00257710u;
 constexpr u32 kArenaRankSingleTable = 0x00427CF8u;
@@ -58,6 +61,7 @@ constexpr u32 kArenaRankDoubleTable = 0x00427D20u;
 constexpr u32 kMenuDmaStateAddr = 0x003F8650u;
 constexpr u32 kMenuWinTableAddr = 0x01D1DA00u;
 constexpr u32 kMenuTextCursorXAddr = 0x01D1DC30u;
+constexpr u32 kMenuTileTableAddr = 0x01D1DDA0u;
 
 constexpr int kOfxMainGs = 0x6C00;  // 1728 << 4
 constexpr int kOfyMainGs = 0x7900;  // 1936 << 4
@@ -412,6 +416,10 @@ void F_001B6ED8(lifted::Context&) {
     g_sprite_write_ptr += 0x100u;
     WriteU32(kMenuDmaStateAddr + 0x2C0u, g_sprite_write_ptr);
 }
+void F_001BBAD8(lifted::Context&) {
+    g_sprite_write_ptr += 0x100u;
+    WriteU32(kMenuDmaStateAddr + 0x2C0u, g_sprite_write_ptr);
+}
 void F_001B9EE8(lifted::Context&) {
     WriteF32(kMenuTextCursorXAddr, g_next_string_end_x);
     g_sprite_write_ptr += 0x80u;
@@ -714,6 +722,37 @@ void TestEditColorMenuPanelsAndSwatchesStayLeft() {
     g_aspect = saved_aspect;
 }
 
+void TestAssemblyWarningTilesStayTogether() {
+    using ps2host::hud::Anchor;
+    struct Tile {
+        u32 slot;
+        float x0, x1;
+        Anchor want;
+    };
+    // The last two are a left-column arrow and an arrow right of centre.
+    const Tile tiles[] = {{0x12u, 308.0f, 564.0f, Anchor::kCentre},
+                          {0x13u, 564.0f, 616.0f, Anchor::kCentre},
+                          {0x14u, 284.0f, 300.0f, Anchor::kLeft},
+                          {0x15u, 484.0f, 500.0f, Anchor::kRight}};
+    BeginFrame();
+    DrawAc3D();
+    u32 from[4] = {};
+    for (u32 i = 0; i < 4u; ++i) {
+        const u32 obj = 0x01901000u + i * 0x80u;
+        WriteU32(kMenuTileTableAddr + (i + 1u) * 4u, obj);  // entry 0 stays empty
+        WriteF32(obj + 0x10u, tiles[i].x0);
+        WriteU32(obj + 0x64u, tiles[i].slot);
+        from[i] = DrawWindow(kAddrMenuTileDraw, tiles[i].slot);
+    }
+    KickVif();
+    for (u32 i = 0; i < 4u; ++i) {
+        auto pkt = MakeSpritePacket(tiles[i].x0, 57.0f, tiles[i].x1, 73.0f);
+        g_path2_filter(pkt.data(), u32(pkt.size()), from[i]);
+        CheckEq(SpriteX0(pkt), ExpectedX(tiles[i].x0, tiles[i].want), "Assembly tile x0");
+        CheckEq(SpriteX1(pkt), ExpectedX(tiles[i].x1, tiles[i].want), "Assembly tile x1");
+    }
+}
+
 void TestArenaRankDigitsTrimPlusOneBleedWidth() {
     // Populate AC2's original Arena rank {u, v, w, h} tables in guest RAM.
     for (u32 i = 0; i < 10u; ++i) {
@@ -785,6 +824,7 @@ int main() {
     TestFullFooterOpensAndClosesAsExtendBar();
     TestClosingLeftBodyPanelDoesNotCreateModalRect();
     TestEditColorMenuPanelsAndSwatchesStayLeft();
+    TestAssemblyWarningTilesStayTogether();
     TestArenaRankDigitsTrimPlusOneBleedWidth();
 
     if (g_failures != 0) {

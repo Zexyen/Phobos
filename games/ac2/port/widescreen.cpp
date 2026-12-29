@@ -80,6 +80,7 @@ extern void F_001B57D0(lifted::Context& c);
 extern void F_001B6580(lifted::Context& c);
 extern void F_001B6ED8(lifted::Context& c);
 extern void F_001B9EE8(lifted::Context& c);
+extern void F_001BBAD8(lifted::Context& c);
 extern void F_001FEAE0(lifted::Context& c);
 extern void F_001FECA0(lifted::Context& c);
 extern void F_001DFCB0(lifted::Context& c);
@@ -197,12 +198,14 @@ constexpr u32 kAddrMenuWin3Slice = 0x001B57D0u;
 constexpr u32 kAddrMenuWinBorder = 0x001B6580u;
 constexpr u32 kAddrMenuWinAlt = 0x001B6ED8u;
 constexpr u32 kAddrMenuStringDraw = 0x001B9EE8u;
+constexpr u32 kAddrMenuTileDraw = 0x001BBAD8u;
 constexpr u32 kAddrMenuVignette1 = 0x001FEAE0u;
 constexpr u32 kAddrMenuVignette2 = 0x001FECA0u;
 constexpr u32 kAddrMenuAcDraw = 0x001DFCB0u;
 constexpr u32 kMenuDmaStateAddr = 0x003F8650u;
 constexpr u32 kMenuWinTableAddr = 0x01D1DA00u;
 constexpr u32 kMenuTextCursorXAddr = 0x01D1DC30u;
+constexpr u32 kMenuTileTableAddr = 0x01D1DDA0u;  // 20 pointers, x0 at +0x10, slot at +0x64
 
 constexpr u32 kAddrHudVs = 0x00115250u;
 constexpr u32 kAddrHudVsShared = 0x001153F0u;
@@ -1802,6 +1805,28 @@ void MenuStringDrawOverride(lifted::Context& c) {
     g_menu_frame_ee.spans.push_back(sp);
 }
 
+void MenuTileDrawOverride(lifted::Context& c) {
+    // Assembly's warnings (OVER WEIGHT, EQUIPMENT INCOMPLETE, ...) are too wide
+    // for one 256 texel sprite, so the game draws each as two tiles, 308..564 and
+    // 564..616. On its own the second one looks like a right-side panel, so keep
+    // both centred over the AC (#109).
+    const u32 slot = u32(c.r[4]);
+    const u32 lo = MenuSpriteWritePtr();
+    F_001BBAD8(c);
+    const u32 hi = MenuSpriteWritePtr();
+    if (hi <= lo) return;
+    ps2host::Memory& mem = ps2host::GuestMemory();
+    for (u32 i = 0; i < 20u; ++i) {
+        const u32 ptr = u32(mem.Read(kMenuTileTableAddr + i * 4u, 4));
+        if (ptr == 0u || u32(mem.Read(ptr + 0x64u, 4)) != slot) continue;
+        const float x0 = BitsToFloat(u32(mem.Read(ptr + 0x10u, 4)));
+        if (x0 == 308.0f || x0 == 564.0f) {
+            g_menu_frame_ee.spans.push_back(MenuPacketSpan{lo, hi, MenuSpanKind::kAnchorCentre});
+        }
+        return;
+    }
+}
+
 void MenuVignette1Override(lifted::Context& c) {
     const u32 lo = MenuSpriteWritePtr();
     F_001FEAE0(c);
@@ -1934,6 +1959,7 @@ void RegisterWidescreenOverrides() {
     ps2host::Override(kAddrMenuWinBorder, MenuWinBorderOverride, "AC2 widescreen menu bordered window");
     ps2host::Override(kAddrMenuWinAlt, MenuWinAltOverride, "AC2 widescreen menu alt window");
     ps2host::Override(kAddrMenuStringDraw, MenuStringDrawOverride, "AC2 widescreen menu string span grouping");
+    ps2host::Override(kAddrMenuTileDraw, MenuTileDrawOverride, "AC2 widescreen Assembly warnings");
     ps2host::Override(kAddrMenuVignette1, MenuVignette1Override, "AC2 widescreen menu backdrop vignette");
     ps2host::Override(kAddrMenuVignette2, MenuVignette2Override, "AC2 widescreen menu clipped backdrop vignette");
     ps2host::Override(kAddrMenuAcDraw, MenuAcDrawOverride, "AC2 widescreen garage 3D AC detection");
