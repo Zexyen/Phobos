@@ -67,6 +67,50 @@ automatically on older CPUs), and your own disc image of *Armored Core 2*
 launch, point the built-in Affogato launcher at your disc image (or place it
 beside the executable or AppImage).
 
+### Bringing over your PS2 saves
+
+Phobos keeps its memory card as a plain folder, `memcard/`, with one folder per
+save. A card image (`.mcd`, `.mc2`, `.ps2`) or a `.psu` has to be unpacked into
+it. If you only rename a `.psu` to match a save, the game lists it as
+"Broken file".
+
+`memcard/` is beside the executable, or in `~/.local/share/ac2` with the
+AppImage. In NEST, use **OPEN SAVES FOLDER**. The save has to come from the USA
+version, so its name starts with `BASLUS-20014`.
+
+1. Back up `memcard/` if you already have saves in it, as a save with the same
+   name gets replaced.
+2. Install [mymc++](https://github.com/Adubbz/mymcplusplus) (needs Python):
+
+   ```sh
+   pip install mymcplusplus
+   ```
+
+3. If you only have a `.psu`, put it on a new card image first. Skip this if you
+   have the whole card.
+
+   ```sh
+   mymcplusplus card.ps2 format
+   mymcplusplus card.ps2 import save.psu
+   ```
+
+4. List the saves on the card (use your own file's name for `card.ps2`):
+
+   ```sh
+   mymcplusplus card.ps2 dir
+   ```
+
+5. Make a folder in `memcard/` with exactly the save's name, open a terminal in
+   it and extract the save there. For `BASLUS-20014S00`:
+
+   ```sh
+   mymcplusplus "/path/to/card.ps2" extract "BASLUS-20014S00/*"
+   ```
+
+You should end up with `memcard/BASLUS-20014S00/BASLUS-20014S00`, with
+`icon.sys` and an `.ICO` file next to it. Repeat step 5 for each save, then pick
+**LOAD GAME**.
+
 ## Layout
 
 ```
