@@ -67,6 +67,9 @@ Files beside the executable
 
   pc_settings.ini   Your settings and the path to your disc image
   memcard/          Virtual PS2 memory card (game saves)
+                    To bring over PS2 saves, copy a card image (.mcd, .mc2, .ps2)
+                    or a .psu in here and start the game (USA saves only)
+  memcard-imported/ The files your imported saves came from
   texture pack/     Optional HD texture replacement pack folder
   ac2.log           Last run log (attach this when reporting bugs)
   ac2.prev.log      Previous run log (preserved if a run crashes or hangs)

@@ -69,50 +69,18 @@ beside the executable or AppImage).
 
 ### Bringing over your PS2 saves
 
-Phobos keeps its memory card as a plain folder, `memcard/`, with one folder per
-save. A card image (`.mcd`, `.mc2`, `.ps2`) or a `.psu` has to be unpacked into
-it. If you only rename a `.psu` to match a save, the game lists it as
-"Broken file".
+Phobos can import saves from a card image (`.mcd`, `.mc2`, `.ps2`) or a `.psu`.
 
-`memcard/` is beside the executable, or in `~/.local/share/ac2` with the
-AppImage. In NEST, use **OPEN SAVES FOLDER**. The save has to come from the USA
-version, so its name starts with `BASLUS-20014`.
+1. Close the game and copy the file into the `memcard/` folder. It's beside the
+   executable, or in `~/.local/share/ac2` with the AppImage. In NEST, use
+   **OPEN SAVES FOLDER**.
+2. Start the game and pick **LOAD GAME**. Your saves should be in the list.
 
-1. Back up `memcard/` if you already have saves in it, as a save with the same
-   name gets replaced.
-2. Install [mymc++](https://github.com/Adubbz/mymcplusplus) (needs Python):
-
-   ```sh
-   python -m pip install mymcplusplus
-   ```
-
-   The commands below start with `python -m` so they work from any folder. On
-   Windows, use `py` in place of `python` if it isn't found.
-
-3. If you only have a `.psu`, put it on a new card image first. Skip this if you
-   have the whole card.
-
-   ```sh
-   python -m mymcplusplus card.ps2 format
-   python -m mymcplusplus card.ps2 import save.psu
-   ```
-
-4. List the saves on the card (use your own file's name for `card.ps2`):
-
-   ```sh
-   python -m mymcplusplus card.ps2 dir
-   ```
-
-5. Make a folder in `memcard/` with exactly the save's name, open a terminal in
-   it and extract the save there. For `BASLUS-20014S00`:
-
-   ```sh
-   python -m mymcplusplus "/path/to/card.ps2" extract "BASLUS-20014S00/*"
-   ```
-
-You should end up with `memcard/BASLUS-20014S00/BASLUS-20014S00`, with
-`icon.sys` and an `.ICO` file next to it. Repeat step 5 for each save, then pick
-**LOAD GAME**.
+Only saves from the USA version work. Their names start with `BASLUS-20014`.
+Saves you already have are never overwritten: an imported one goes in the next
+free slot, and the game shows up to 8. Your original file is moved to
+`memcard-imported/`, next to `memcard/`. If a save doesn't show up, `ac2.log`
+says why on the lines that start with `[import]`.
 
 ## Layout
 

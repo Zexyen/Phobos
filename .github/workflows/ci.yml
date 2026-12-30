@@ -139,6 +139,14 @@ jobs:
             -o build/host-tests/test_controls
           ./build/host-tests/test_controls
 
+      - name: Build and run AC2 save import tests
+        run: |
+          clang++ -std=c++17 -Wall -Wextra -Werror -fsanitize=address,undefined \
+            -Iengine/host/include -Iengine/runtime/include \
+            games/ac2/port/save_import.cpp games/ac2/port/test_save_import.cpp \
+            -o build/host-tests/test_save_import
+          ./build/host-tests/test_save_import
+
       - name: Build and run AC2 launcher SFX tests
         run: |
           clang++ -std=c++17 -Wall -Wextra -Werror \
