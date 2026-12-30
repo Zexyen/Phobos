@@ -83,28 +83,31 @@ version, so its name starts with `BASLUS-20014`.
 2. Install [mymc++](https://github.com/Adubbz/mymcplusplus) (needs Python):
 
    ```sh
-   pip install mymcplusplus
+   python -m pip install mymcplusplus
    ```
+
+   The commands below start with `python -m` so they work from any folder. On
+   Windows, use `py` in place of `python` if it isn't found.
 
 3. If you only have a `.psu`, put it on a new card image first. Skip this if you
    have the whole card.
 
    ```sh
-   mymcplusplus card.ps2 format
-   mymcplusplus card.ps2 import save.psu
+   python -m mymcplusplus card.ps2 format
+   python -m mymcplusplus card.ps2 import save.psu
    ```
 
 4. List the saves on the card (use your own file's name for `card.ps2`):
 
    ```sh
-   mymcplusplus card.ps2 dir
+   python -m mymcplusplus card.ps2 dir
    ```
 
 5. Make a folder in `memcard/` with exactly the save's name, open a terminal in
    it and extract the save there. For `BASLUS-20014S00`:
 
    ```sh
-   mymcplusplus "/path/to/card.ps2" extract "BASLUS-20014S00/*"
+   python -m mymcplusplus "/path/to/card.ps2" extract "BASLUS-20014S00/*"
    ```
 
 You should end up with `memcard/BASLUS-20014S00/BASLUS-20014S00`, with
