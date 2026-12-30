@@ -1148,6 +1148,9 @@ void DrawNonStepWeatherOverlay(lifted::Context& c, u32 gp) {
 
 void GsSyncVOverride(lifted::Context& c) {
     ps2host::HighFpsBlank();
+    // The menus get here with a DMA interrupt still to take. Taken inside the wait it puts the loop's old
+    // budget back, and the loop spins until the blank instead of sleeping, so take it first (#111).
+    lifted::Tick(c, kAddrGsSyncV);
     ps2host::InterruptWait wait;
     F_00281BA0(c);
 }
