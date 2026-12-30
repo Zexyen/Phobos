@@ -67,6 +67,21 @@ automatically on older CPUs), and your own disc image of *Armored Core 2*
 launch, point the built-in Affogato launcher at your disc image (or place it
 beside the executable or AppImage).
 
+### Bringing over your PS2 saves
+
+Phobos can import saves from a card image (`.mcd`, `.mc2`, `.ps2`) or a `.psu`.
+
+1. Close the game and copy the file into the `memcard/` folder. It's beside the
+   executable, or in `~/.local/share/ac2` with the AppImage. In NEST, use
+   **OPEN SAVES FOLDER**.
+2. Start the game and pick **LOAD GAME**. Your saves should be in the list.
+
+Only saves from the USA version work. Their names start with `BASLUS-20014`.
+Saves you already have are never overwritten: an imported one goes in the next
+free slot, and the game shows up to 8. Your original file is moved to
+`memcard-imported/`, next to `memcard/`. If a save doesn't show up, `ac2.log`
+says why on the lines that start with `[import]`.
+
 ## Layout
 
 ```
